@@ -1,6 +1,7 @@
 log.to = "log/frpc-access.log"
 
 [[relays]]
+name = "中继 A"
 endpoint = "relay-1.example.net:6500"
 
 [[relays]]

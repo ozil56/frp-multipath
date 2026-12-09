@@ -4,7 +4,7 @@
 
 ## 生成三端配置
 
-在 [v2.4.1](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.1) 下载 `FRP-Multipath-2.4.1.zip` 并解压。将根目录的 `deployment.example.json` 复制为 `deployment.json`。用自己的中继地址替换 `relay-*.example.net`，在 `targets` 中删除不用的示例目标。用 PowerShell 从解压目录运行以下命令，输出目录应尚不存在。
+在 [v2.4.2](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.2) 下载 `FRP-Multipath-2.4.2.zip` 并解压。可以在 [frps 管理页](multi-relay-management.md) 生成共享密钥，再按下文手工配置。需要一次生成三端配置时，将包根目录的 `deployment.example.json` 复制为 `deployment.json`，把中继地址和目标换成自己的，再用 PowerShell 从解压目录运行以下命令。输出目录应尚不存在。
 
 ```powershell
 $p = Start-Process .\windows-frpc\frpc.exe -ArgumentList 'init -spec deployment.json -out private-profiles' -Wait -PassThru
@@ -22,10 +22,10 @@ Linux 中继的启动示例为 `./frps -c frps.toml --multipath-config relay.jso
 ## 启动两端
 
 - 在目标电脑放置 `windows-frpc\frpc.exe` 和对应 `publisher-*` 目录的 `frpc.toml`，双击程序。
-- 在访问电脑放置 `windows-access\frpc-access.exe` 和 `access\frpc-access.toml`，双击程序。打开托盘里的「FRP 多中继连接」，可在「连接设置」里维护多台中继。
-- 打开远程桌面 `mstsc /v:127.0.0.1:16388`，用目标电脑的 Windows 账号登录。发布包的 `examples\rdp` 有可选的远程桌面快捷方式。查看托盘的逐路径状态。访问端没有本地会话时显示待命，使用对应端口后才连接中继。
+- 在访问电脑放置 `windows-access\frpc-access.exe` 和 `access\frpc-access.toml`，双击程序。也可以从系统托盘里的「FRP 多中继连接」重新打开面板。
+- 打开远程桌面 `mstsc /v:127.0.0.1:16388`，用目标电脑的 Windows 账号登录。发布包的 `examples\rdp` 有可选的远程桌面快捷方式。
 
-程序读取同目录、同名的 TOML。当前源码构建的两端按程序名推断角色，发布端使用 `frpc.exe` 或 `frpc-multipath.exe`，访问端使用 `frpc-access.exe`。老配置显式写的 `role` 继续生效。若需要显式指定配置，可使用 `.\frpc.exe run -c .\frpc.toml`，或先执行 `.\frpc.exe check -c .\frpc.toml` 检查（退出码 `0` 表示通过）。
+程序读取同目录、同名的 TOML。v2.4.2 按程序名推断角色，发布端使用 `frpc.exe` 或 `frpc-multipath.exe`，访问端使用 `frpc-access.exe`。老配置显式写的 `role` 继续生效。若需要显式指定配置，可使用 `.\frpc.exe run -c .\frpc.toml`，或先执行 `.\frpc.exe check -c .\frpc.toml` 检查（退出码 `0` 表示通过）。
 
 如需在管理员 PowerShell 注册开机启动服务，可直接指向原目录的程序及配置。
 
@@ -39,9 +39,9 @@ Start-Service FRPMultipath
 
 访问端使用 `frpc-access.exe` 和 `frpc-access.toml`。程序以高权限服务账户运行时，只有管理员应能修改程序和配置。需要随用户登录显示托盘时，可在该用户的 `shell:startup` 中放一个指向同一程序、参数为 `tray` 的快捷方式。
 
-## 当前源码支持的简化 TOML
+## 简化 TOML
 
-使用 [源码构建说明](../BUILD-MULTIPATH.txt) 构建的端点支持以下配置。v2.4.0 和 v2.4.1 发布包的端点继续使用各自包内的示例格式。新版可以读取这些旧配置。
+发布端和访问端各使用一个文件。每台中继使用一个 `[[relays]]`，每个转发目标使用一个 `[[targets]]`。下面以发布端为例，访问端使用同一目标名和密钥，把 `localPort` 改为访问机上的监听端口（例如 `16388`）。v2.4.2 可以直接读取旧配置。
 
 ```toml
 [[relays]]
@@ -62,6 +62,14 @@ credential = "REPLACE_DESKTOP"
 - `localPort` 使用 `127.0.0.1`。发布端也可以用 `local = "192.168.1.50:3389"` 连接可达的局域网服务。访问端的 `local` 始终是回环监听，例如 `127.0.0.1:16388` 或 `[::1]:16388`。
 - 在新版 frps 管理页的 **Proxies → Multi-Relay → Relay connection** 可查看本机监听端口并复制单台中继的 `[[relays]]`。默认使用管理页的域名，可改为客户端实际使用的主机名或 IP。使用旧端点时点击 **Copy for 2.4.0–2.4.1**。如果做了外部端口映射，请在复制后填入外部端口。
 
-## 从 2.4.0 升级访问端
+## 使用访问端面板
 
-退出旧进程后，把原 `rdp-race.toml` 复制到新程序旁，命名为 `frpc-access.toml`。原配置内容和密钥可直接沿用。也可以用 `.\frpc-access.exe -c .\rdp-race.toml` 显式读取旧文件。使用系统服务或托盘自启的安装，在切换时更新原启动项的程序与配置路径。
+1. 打开「连接设置」，选择已有中继，或点击「添加中继」。填入 QUIC / UDP 和 TCP / TLS 地址。共用端口时在两个框中填相同地址，TCP / TLS 地址留空时仅使用 QUIC / UDP。共享密钥模式下可留空「服务器证书名称」。
+2. 可为每台中继填写「显示名称（可选）」，也可点击「移除所选」。点击「保存设置」写回当前 TOML。目标及共享密钥在 TOML 的 `[[targets]]` 中维护。外部修改 TOML 后，点击「重新载入」更新面板中的设置。保存新的转发配置时，进程会重新加载，正在使用的连接可能中断。
+3. 打开「连接状态」，在上方选择本机转发目标。下方显示它的中继分支、公网传输和状态。指定显示名称时，该中继的 TCP 和 QUIC / UDP 两条分支使用同一个名称。留空时显示分支的 `IP:PORT`。没有本地会话时显示「待命」。
+
+关闭窗口会将面板隐藏到托盘。需要终止便携运行的程序时，从托盘菜单选择「退出」。
+
+## 从 v2.4.0 或 v2.4.1 升级
+
+备份现有配置，再退出旧进程并替换程序。已有 TOML、目标密钥和旧字段可直接沿用。v2.4.0 访问端将原 `rdp-race.toml` 放到新程序旁并命名为 `frpc-access.toml`，也可以用 `.\frpc-access.exe -c .\rdp-race.toml` 显式读取旧文件。使用系统服务或托盘自启时，请核对启动项的程序和配置路径。增强版 frps 可继续读取原 `frps.toml` 和 `relay.json`。

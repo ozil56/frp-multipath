@@ -25,7 +25,16 @@
 
 ## 启用管理页
 
-在每台 frps 的 `relay.json` 根级加入以下配置，再分别重启一次 frps。
+每台 frps 的 `frps.toml` 需要启用 Dashboard，并设置管理用户名和密码。已有 Dashboard 可沿用原配置。下面以只监听中继本机的管理页为例，按实际部署选择安全的访问方式。
+
+```toml
+webServer.addr = "127.0.0.1"
+webServer.port = 7500
+webServer.user = "admin"
+webServer.password = "REPLACE_WITH_YOUR_DASHBOARD_PASSWORD"
+```
+
+在各台 frps 的 `relay.json` 根级加入以下配置，再分别重启 frps。
 
 ```json
 {
@@ -35,4 +44,4 @@
 }
 ```
 
-为运行 frps 的账户创建这个文件的父目录，Linux 权限设为 `0700`。程序将管理页新增的目标保存到这台 frps 的 `targets.json`，请按含密钥的配置文件备份。原先在 `relay.json` 的 `pairs` 中配置的目标继续生效。
+使用 Windows 中继时，将示例路径替换为 Windows 上的绝对路径。为运行 frps 的账户创建文件的父目录，Linux 权限设为 `0700`。程序将管理页新增的目标保存到这台 frps 的 `targets.json`，请按含密钥的配置文件备份。原先在 `relay.json` 的 `pairs` 中配置的目标继续生效。
