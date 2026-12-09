@@ -6,7 +6,7 @@ FRP Multipath 是基于 frp 的多中继转发工具，主要用于 Windows 远�
 
 起因是用单台腾讯云轻量应用服务器转发 RDP 时，晚高峰会出现画面停顿和键鼠响应变慢。平时即使吞吐量很高，偶发的排队、延迟尖峰和丢包也足以打断一次交互。单路 frp 转发会把这条线路的波动传到桌面。
 
-腾讯云轻量应用服务器 **锐驰型** 标注 200 Mbps 公网峰值带宽。阿里云同类产品是 **轻量应用服务器（SAS）通用型**，官方标注最高 200 Mbps 公网峰值带宽。两家均将峰值描述为上限，高峰期共享资源争抢可能影响实际带宽。项目的卡顿观察来自特定线路，实际表现随地域、运营商和时段变化。腾讯云现行文档另有轻量应用服务器使用限制，列有流量穿透服务，部署中继时应选允许此用途的产品。[腾讯云实例套餐说明](https://cloud.tencent.com/document/product/1207/44755) · [阿里云实例规格族](https://help.aliyun.com/zh/simple-application-server/product-overview/instance-families/) · [阿里云使用限制](https://help.aliyun.com/zh/simple-application-server/product-overview/limits)
+腾讯云轻量应用服务器 **锐驰型** 标注 200 Mbps 公网峰值带宽。阿里云同类产品是 **轻量应用服务器（SAS）通用型**，官方标注最高 200 Mbps 公网峰值带宽。两家均将峰值描述为上限，高峰期共享资源争抢可能影响实际带宽。项目的卡顿观察来自特定线路，实际表现随地域、运营商和时段变化。腾讯云现行文档将流量穿透列入轻量应用服务器的禁止用途。部署中继时应选允许此用途的产品。[腾讯云实例套餐说明](https://cloud.tencent.com/document/product/1207/44755) · [阿里云实例规格族](https://help.aliyun.com/zh/simple-application-server/product-overview/instance-families/) · [阿里云使用限制](https://help.aliyun.com/zh/simple-application-server/product-overview/limits)
 
 ## 怎样用带宽换稳定性
 

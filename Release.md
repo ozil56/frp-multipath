@@ -9,3 +9,5 @@
 `FRP-RDP-2.4.0.zip` 包含 Windows x64 访问端、发布端，Linux x64 与 Windows x64 中继、配置示例和部署说明。`FRP-RDP-2.4.0-source.zip` 包含对应标签的源码。`SHA256SUMS.txt` 用于核对两个压缩包。
 
 在三中继实测中，访问端待命外连为零。登录 RDP 后保持 40 秒无人操作，关闭后约 31 秒释放六路。另用通用 TCP 转发确认了 35 秒双向零业务字节后仍可正常传输。普通 FRP 兼容回归覆盖官方 frpc 0.71.1 的 TCP、QUIC 和 0.63.0 的 TCP。
+
+在 Linux 上从 v2.4.0 源码压缩包运行上游端到端测试或打包脚本前，执行 `chmod +x package.sh hack/*.sh`。
