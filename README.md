@@ -28,7 +28,89 @@ FRP Multipath 是基于 frp 的 TCP/UDP 多中继转发工具，最初为改善 
 
 完整步骤和示例见 [部署指南](doc/multipath-setup.md)。访问端按需连接。打开本机 TCP 会话或收到首个 UDP 数据报时唤醒目标。TCP 会话打开期间保持连接，最后一个会话结束后约 30 秒释放。发布端保持在线等待访问端。
 
-增强版 `frps` 可同时运行普通官方 FRP 服务。官方 `frpc` 继续使用原控制端口和配置。多路功能需要两端都使用增强程序，接入单独配置的增强端口。
+## 认证与三端配置
+
+多路认证以**目标名称**为单位。本例发布名为 `wx-server` 的桌面，使用两台中继。把示例域名替换为自己的中继地址，把三份配置里的 `REPLACE_WX_SERVER_KEY` 替换成**同一个随机密钥**（32 字节随机数，写成 64 个小写十六进制字符）。每个目标使用自己的密钥，同一目标在所有中继上的密钥一致。发布包中的 `init` 可以生成三端的配套配置。
+
+### 1. wx-server 发布端 `frpc-multipath.toml`
+
+把文件放在增强版 `frpc-multipath.exe` 旁。`name` 标明发布哪个目标，`role = "backend"` 声明发布角色，`local` 是 wx-server 自己的 RDP 服务地址。发布端用该目标的 `credential` 向两台中继认证。
+
+```toml
+version = 1
+
+[[relays]]
+name = "relay-1"
+address = "relay-1.example.net:6500"
+tcpAddress = "relay-1.example.net:6500"
+
+[[relays]]
+name = "relay-2"
+address = "relay-2.example.net:6500"
+tcpAddress = "relay-2.example.net:6500"
+
+[[targets]]
+name = "wx-server"
+role = "backend"
+local = "127.0.0.1:3389"
+credential = "REPLACE_WX_SERVER_KEY"
+```
+
+### 2. Windows 访问端 `frpc-access.toml`
+
+把文件放在 `frpc-access.exe` 旁。使用同样的中继地址、目标名称和密钥，角色改成 `ingress`。这里的 `local` 是访问电脑上的监听地址，远程桌面连接 `127.0.0.1:16388`。
+
+```toml
+version = 1
+
+[[relays]]
+name = "relay-1"
+address = "relay-1.example.net:6500"
+tcpAddress = "relay-1.example.net:6500"
+
+[[relays]]
+name = "relay-2"
+address = "relay-2.example.net:6500"
+tcpAddress = "relay-2.example.net:6500"
+
+[[targets]]
+name = "wx-server"
+role = "ingress"
+local = "127.0.0.1:16388"
+credential = "REPLACE_WX_SERVER_KEY"
+```
+
+### 3. 每台增强版 frps 的 `relay.json`
+
+两台中继各保存一份。`listen` 用于 QUIC/UDP，`tcpListen` 用于 TCP/TLS，`pairs` 是中继用来验证两端的目标和密钥。以 `frps -c frps.toml --multipath-config relay.json` 启动。
+
+```json
+{
+  "listen": "0.0.0.0:6500",
+  "tcpListen": "0.0.0.0:6500",
+  "pairs": [
+    {
+      "name": "wx-server",
+      "credential": "REPLACE_WX_SERVER_KEY"
+    }
+  ]
+}
+```
+
+### 谁验证谁
+
+1. **两端验证中继。** 发布端和访问端根据目标名称和共享密钥，在内存里建立对中继 TLS 证书的信任。上面的配置无需另行分发 CA 文件。
+2. **中继分别验证两端。** 两端向各自连接的 frps 提交目标名、角色和与本次 TLS 连接绑定的认证证明。密钥原文留在配置文件里。每台 frps 按 `pairs` 中的目标密钥核验，验证通过后，将同名目标的 `backend` 和 `ingress` 配对。
+3. **业务服务验证用户。** 隧道建立后，RDP 仍由 wx-server 验证 Windows 账号。该目标的共享密钥可用于声明访问或发布角色，应像密码一样保管。
+
+### 与官方 FRP 的 `auth.token` 有什么区别
+
+| 模式 | 密钥的作用范围 | 配置位置和验证方式 |
+| --- | --- | --- |
+| 官方 FRP 的 `token` 模式 | 一个 `frps` 实例的普通控制登录 | `frps.toml` 配置一个 `auth.token`。连到这台中继普通控制端口的官方 `frpc` 使用相同的 `auth.token`，由 `frps` 验证登录。 |
+| FRP Multipath | 一个命名目标在各中继上的访问与发布 | 两端把 `credential` 写在对应的 `[[targets]]` 中。每台 `frps` 在增强端口上按 `relay.json` 的 `pairs` 核验两端，并按目标名称配对。 |
+
+同一个增强版 `frps` 可以同时提供这两种入口。普通控制端口继续使用 `frps.toml` 的认证配置，增强端口独立使用 `relay.json`。 [官方 FRP 身份认证文档](https://gofrp.org/zh-cn/docs/features/common/authentication/)
 
 ## 源码与许可
 
