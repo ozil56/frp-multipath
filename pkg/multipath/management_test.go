@@ -3,6 +3,7 @@ package multipath
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -60,6 +61,14 @@ func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 		w := httptest.NewRecorder()
 		listener.Dashboard().ServeHTTP(w, r)
 		return w
+	}
+	info := send(first, http.MethodGet, "", nil)
+	var listing struct {
+		Ports relayListenPorts
+	}
+	requireOK(t, json.Unmarshal(info.Body.Bytes(), &listing))
+	if listing.Ports.UDP != first.Addr().(*net.UDPAddr).Port || listing.Ports.TCP != first.tcp.Addr().(*net.TCPAddr).Port {
+		t.Fatal("dashboard did not show the actual relay listener ports")
 	}
 	readCredential := func(listener *RelayListener, name, want string) {
 		t.Helper()

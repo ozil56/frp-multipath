@@ -2,6 +2,10 @@
 
 带管理功能的增强版 frps 沿用已有的 Dashboard 登录。启用后，左栏 **Proxies** 下出现 **Multi-Relay**。
 
+## 查看端口与复制中继配置
+
+**Relay connection** 显示本台 frps 实际监听的 **QUIC / UDP** 和 **TLS / TCP** 端口。点击 **Copy [[relays]]** 复制本台的 TOML 配置块。域名默认取自管理页，可改填客户端实际使用的公网域名或 IP。frpc 配置多台中继时，把每台复制得到的块依次贴到同一个 TOML 文件。v2.4.0 和 v2.4.1 的端点可以用 **Copy for 2.4.0–2.4.1**。
+
 ## 添加目标
 
 1. 登录任一台计划使用的 frps，进入 **Proxies → Multi-Relay**。选择 **Generate new**，填目标名，例如 `office-pc`，点击 **Create credential**，再点击 **Copy**。

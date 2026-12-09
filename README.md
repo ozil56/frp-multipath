@@ -34,51 +34,39 @@ FRP Multipath 是基于 frp 的 TCP/UDP 多中继转发工具，最初为改善 
 
 从当前源码构建的 frps 可在 **Proxies → Multi-Relay** 管理本机目标。在任一台点击 **Create credential** 并复制密钥，再各自登录其余要使用的 frps，用 **Paste existing** 填写同一个目标名和密钥。发布端和访问端也填写这一组目标名和密钥。每台 frps 独立保存，无需配置中继之间的关系。 [Multi-Relay 管理配置](doc/multi-relay-management.md)
 
+以下简化 TOML 适用于从当前源码构建的端点程序。使用已发布的 v2.4.0 或 v2.4.1 时，请保留原配置格式。新版 frps 管理页可为这两个版本复制配套的中继段落。 [部署与配置说明](doc/multipath-setup.md)
+
 ### 1. wx-server 发布端 `frpc-multipath.toml`
 
-把文件放在增强版 `frpc-multipath.exe` 旁。`name` 标明发布哪个目标，`role = "backend"` 声明发布角色，`local` 是 wx-server 自己的 RDP 服务地址。发布端用该目标的 `credential` 向两台中继认证。
+把文件放在增强版 `frpc-multipath.exe` 旁。`name` 标明发布哪个目标，`localPort` 连接发布机自身的回环端口。若发布机代理另一台局域网设备，可改填 `local = "192.168.1.50:3389"`。发布端用该目标的 `credential` 向两台中继认证。
 
 ```toml
-version = 1
+[[relays]]
+endpoint = "relay-1.example.net:6500"
 
 [[relays]]
-name = "relay-1"
-address = "relay-1.example.net:6500"
-tcpAddress = "relay-1.example.net:6500"
-
-[[relays]]
-name = "relay-2"
-address = "relay-2.example.net:6500"
-tcpAddress = "relay-2.example.net:6500"
+endpoint = "relay-2.example.net:6500"
 
 [[targets]]
 name = "wx-server"
-role = "backend"
-local = "127.0.0.1:3389"
+localPort = 3389
 credential = "REPLACE_WX_SERVER_KEY"
 ```
 
 ### 2. Windows 访问端 `frpc-access.toml`
 
-把文件放在 `frpc-access.exe` 旁。使用同样的中继地址、目标名称和密钥，角色改成 `ingress`。这里的 `local` 是访问电脑上的监听地址，远程桌面连接 `127.0.0.1:16388`。
+把文件放在 `frpc-access.exe` 旁。使用同样的中继地址、目标名称和密钥。`localPort = 16388` 在访问机回环地址监听，远程桌面连接 `127.0.0.1:16388`。
 
 ```toml
-version = 1
+[[relays]]
+endpoint = "relay-1.example.net:6500"
 
 [[relays]]
-name = "relay-1"
-address = "relay-1.example.net:6500"
-tcpAddress = "relay-1.example.net:6500"
-
-[[relays]]
-name = "relay-2"
-address = "relay-2.example.net:6500"
-tcpAddress = "relay-2.example.net:6500"
+endpoint = "relay-2.example.net:6500"
 
 [[targets]]
 name = "wx-server"
-role = "ingress"
-local = "127.0.0.1:16388"
+localPort = 16388
 credential = "REPLACE_WX_SERVER_KEY"
 ```
 

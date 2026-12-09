@@ -21,8 +21,8 @@ func (p *endpointPanel) createEditor() {
 	fields := []struct {
 		id    int
 		label string
-	}{{panelName, "显示名称"}, {panelQUIC, "QUIC 地址（主机:端口）"},
-		{panelTCP, "TCP/TLS 地址（可留空）"}, {panelSAN, "服务器证书名称（仅 CA 模式使用）"}}
+	}{{panelName, "显示名称（可选）"}, {panelQUIC, "QUIC / UDP 地址（主机:端口）"},
+		{panelTCP, "TCP / TLS 地址（留空时仅用 UDP）"}, {panelSAN, "服务器证书名称（仅 CA 模式使用）"}}
 	for i, v := range fields {
 		y := 102 + i*60
 		p.label(v.label, 270, y, 402, 23)
@@ -44,10 +44,10 @@ func (p *endpointPanel) loadEditor() {
 		cfg, _, err = readPanelConfig(example)
 		if os.IsNotExist(err) {
 			role, local := "ingress", "127.0.0.1:16386"
-			if exe, e := os.Executable(); e == nil && strings.HasPrefix(strings.ToLower(filepath.Base(exe)), "frpc") {
+			if executableRole() == "backend" {
 				role, local = "backend", "127.0.0.1:3389"
 			}
-			cfg = releaseConfig{Version: 1, Relays: []multipath.Relay{{}},
+			cfg = releaseConfig{Relays: []multipath.Relay{{}},
 				Targets: []targetConfig{{Name: "desktop", Role: role, Local: local}}}
 			err = nil
 		}
@@ -91,6 +91,9 @@ func (p *endpointPanel) fill(sel int) {
 	win("SendMessageW").Call(list, 0x184, 0, 0)
 	for _, r := range p.cfg.Relays {
 		title := r.Name
+		if title == "" {
+			title = r.Address
+		}
 		if title == "" {
 			title = "新中继"
 		}
@@ -147,7 +150,7 @@ func (p *endpointPanel) editorCommand(id, code int) {
 		p.cfg.Relays = append(p.cfg.Relays, multipath.Relay{})
 		p.dirty = true
 		p.fill(len(p.cfg.Relays) - 1)
-		win("SetFocus").Call(p.controls[panelName])
+		win("SetFocus").Call(p.controls[panelQUIC])
 	case panelDelete:
 		if p.selected >= 0 {
 			p.cfg.Relays = append(p.cfg.Relays[:p.selected], p.cfg.Relays[p.selected+1:]...)

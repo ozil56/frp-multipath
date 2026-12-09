@@ -1,4 +1,4 @@
-# FRP Multipath 2.4.1 部署指南
+# FRP Multipath 部署指南
 
 访问端通过本机端口转发 TCP 和 UDP。本例使用一个 Windows RDP 目标、两台或更多中继。先在目标机上启用 RDP，确认拥有该电脑的登录权限。访问本机的 RDP 入口使用 `127.0.0.1:16388`，发布机上的本地目标使用 `127.0.0.1:3389`，中继示例端口是 TCP/UDP `6500`。部署其他应用时，填写相应的访问入口和后端地址。
 
@@ -25,7 +25,7 @@ Linux 中继的启动示例为 `./frps -c frps.toml --multipath-config relay.jso
 - 在访问电脑放置 `windows-access\frpc-access.exe` 和 `access\frpc-access.toml`，双击程序。打开托盘里的「FRP 多中继连接」，可在「连接设置」里维护多台中继。
 - 打开远程桌面 `mstsc /v:127.0.0.1:16388`，用目标电脑的 Windows 账号登录。发布包的 `examples\rdp` 有可选的远程桌面快捷方式。查看托盘的逐路径状态。访问端没有本地会话时显示待命，使用对应端口后才连接中继。
 
-程序读取同目录、同名的 TOML。两端 EXE 是同一个构建，角色由配置决定。并存时可以改名为 `frpc-multipath.exe` 和 `frpc-multipath.toml`。若需要显式指定配置，可使用 `.\frpc.exe run -c .\frpc.toml`，或先执行 `.\frpc.exe check -c .\frpc.toml` 检查（退出码 `0` 表示通过）。
+程序读取同目录、同名的 TOML。当前源码构建的两端按程序名推断角色，发布端使用 `frpc.exe` 或 `frpc-multipath.exe`，访问端使用 `frpc-access.exe`。老配置显式写的 `role` 继续生效。若需要显式指定配置，可使用 `.\frpc.exe run -c .\frpc.toml`，或先执行 `.\frpc.exe check -c .\frpc.toml` 检查（退出码 `0` 表示通过）。
 
 如需在管理员 PowerShell 注册开机启动服务，可直接指向原目录的程序及配置。
 
@@ -38,6 +38,29 @@ Start-Service FRPMultipath
 ```
 
 访问端使用 `frpc-access.exe` 和 `frpc-access.toml`。程序以高权限服务账户运行时，只有管理员应能修改程序和配置。需要随用户登录显示托盘时，可在该用户的 `shell:startup` 中放一个指向同一程序、参数为 `tray` 的快捷方式。
+
+## 当前源码支持的简化 TOML
+
+使用 [源码构建说明](../BUILD-MULTIPATH.txt) 构建的端点支持以下配置。v2.4.0 和 v2.4.1 发布包的端点继续使用各自包内的示例格式。新版可以读取这些旧配置。
+
+```toml
+[[relays]]
+endpoint = "relay-1.example.net:6500"
+
+[[relays]]
+udpAddress = "relay-2.example.net:6500"
+tcpAddress = "relay-2.example.net:6501"
+
+[[targets]]
+name = "desktop"
+localPort = 3389
+credential = "REPLACE_DESKTOP"
+```
+
+- 省略 `version` 时按版本 1 读取。中继的 `name` 可选，省略时显示地址。目标的 `name` 用于和两端及中继匹配，仍须填写。
+- `endpoint` 同时启用 QUIC/UDP 和 TLS/TCP。分别配置时，`udpAddress` 指 QUIC/UDP，`tcpAddress` 指 TLS/TCP。只填写 `udpAddress` 时仅建立 QUIC 路径。旧 `address` 继续表示 QUIC/UDP。
+- `localPort` 使用 `127.0.0.1`。发布端也可以用 `local = "192.168.1.50:3389"` 连接可达的局域网服务。访问端的 `local` 始终是回环监听，例如 `127.0.0.1:16388` 或 `[::1]:16388`。
+- 在新版 frps 管理页的 **Proxies → Multi-Relay → Relay connection** 可查看本机监听端口并复制单台中继的 `[[relays]]`。默认使用管理页的域名，可改为客户端实际使用的主机名或 IP。使用旧端点时点击 **Copy for 2.4.0–2.4.1**。如果做了外部端口映射，请在复制后填入外部端口。
 
 ## 从 2.4.0 升级访问端
 

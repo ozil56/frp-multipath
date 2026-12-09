@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -55,18 +57,34 @@ func initProfiles(args []string) error {
 	if dec.Decode(new(any)) != io.EOF {
 		return errors.New("unexpected second JSON value")
 	}
-	ingress := releaseConfig{Version: 1, Relays: plan.Relays}
-	for i, r := range plan.Relays {
-		ingress.Relays[i].ServerName = ""
-		if !safeLabel(r.Name) {
+	ingress := releaseConfig{Relays: plan.Relays}
+	relayDirs := make([]string, len(plan.Relays))
+	usedDirs := make(map[string]bool)
+	for i, relay := range plan.Relays {
+		r, err := relay.Normalize()
+		if err != nil {
+			return err
+		}
+		if r.Name != "" && !safeLabel(r.Name) {
 			return fmt.Errorf("invalid relay name %q", r.Name)
 		}
+		dir := fmt.Sprintf("relay-%d", i+1)
+		if r.Name != "" {
+			dir = "relay-" + r.Name
+		}
+		if usedDirs[dir] {
+			return fmt.Errorf("duplicate relay directory %q", dir)
+		}
+		usedDirs[dir] = true
+		relayDirs[i] = dir
+		r.ServerName = ""
+		ingress.Relays[i] = r
 	}
 	for _, t := range plan.Targets {
 		if !safeLabel(t.Name) {
 			return fmt.Errorf("invalid target name %q", t.Name)
 		}
-		if err = validAddress(t.Backend, true); err != nil {
+		if err = validBackendAddress(t.Backend); err != nil {
 			return err
 		}
 		var key [32]byte
@@ -75,7 +93,7 @@ func initProfiles(args []string) error {
 		}
 		ingress.Targets = append(ingress.Targets, targetConfig{Name: t.Name, Role: "ingress", Local: t.Listen, Credential: hex.EncodeToString(key[:])})
 	}
-	if err = validateLayout(ingress); err != nil {
+	if _, err = resolveLayout(ingress, "ingress"); err != nil {
 		return err
 	}
 	// Exclusively create this directory, then restrict it before writing keys.
@@ -106,6 +124,16 @@ func initProfiles(args []string) error {
 	}
 
 	writeEndpoint := func(dir, name string, v releaseConfig) error {
+		v.Targets = slices.Clone(v.Targets)
+		for i := range v.Targets {
+			target := &v.Targets[i]
+			target.Role = ""
+			host, port, _ := net.SplitHostPort(target.Local)
+			if host == "127.0.0.1" {
+				target.LocalPort, _ = strconv.Atoi(port)
+				target.Local = ""
+			}
+		}
 		ext := filepath.Ext(name)
 		v.Log.To = "log/" + strings.TrimSuffix(name, ext) + ".log"
 		b, e := marshalPanelConfig(name, v)
@@ -131,8 +159,8 @@ func initProfiles(args []string) error {
 		}
 
 	}
-	for _, r := range plan.Relays {
-		dir := "relay-" + r.Name
+	for i, r := range ingress.Relays {
+		dir := relayDirs[i]
 		_, port, _ := net.SplitHostPort(r.Address)
 		cfg := map[string]any{"listen": net.JoinHostPort("0.0.0.0", port), "pairs": pairs}
 		if r.TCPAddress != "" {

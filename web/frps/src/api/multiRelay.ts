@@ -6,6 +6,39 @@ export interface RelayTarget {
 
 export interface RelayTargets {
   targets: RelayTarget[]
+  ports?: RelayPorts
+}
+
+interface RelayPorts {
+  udp: number
+  tcp?: number
+}
+
+function normalizeRelayHost(value: string) {
+  const host = value.trim()
+  if (!host.includes(':')) return /^[A-Za-z0-9.-]+$/.test(host) ? host : ''
+  const literal = host.startsWith('[') && host.endsWith(']') ? host : '[' + host + ']'
+  if (!/^\[[0-9A-Fa-f:.]+\]$/.test(literal)) return ''
+  try {
+    return new URL('http://' + literal).hostname
+  } catch {
+    return ''
+  }
+}
+
+export function formatRelayTOML(value: string, ports?: RelayPorts, legacy = false) {
+  const host = normalizeRelayHost(value)
+  if (!host || !ports) return ''
+  const udp = JSON.stringify(host + ':' + ports.udp)
+  const lines = ['[[relays]]']
+  if (!legacy && ports.tcp === ports.udp) {
+    lines.push('endpoint = ' + udp)
+  } else {
+    if (legacy) lines.push('name = ' + udp)
+    lines.push((legacy ? 'address' : 'udpAddress') + ' = ' + udp)
+    if (ports.tcp) lines.push('tcpAddress = ' + JSON.stringify(host + ':' + ports.tcp))
+  }
+  return lines.join('\n') + '\n'
 }
 
 interface Credential {

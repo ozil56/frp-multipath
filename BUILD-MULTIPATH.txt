@@ -1,4 +1,4 @@
-FRP Multipath 2.4.1 源码构建
+FRP Multipath 源码构建
 
 在源码根目录使用 Go 1.26 或更新版本。当前仓库的 Windows 测试和构建命令如下。
 
@@ -10,7 +10,7 @@ FRP Multipath 2.4.1 源码构建
     Copy-Item .\frpc.exe .\frpc-access.exe
     go build -trimpath -ldflags='-s -w' -tags=frps -o frps.exe ./cmd/frps
 
-Windows 访问端 frpc-access.exe 与发布端 frpc.exe 使用同一构建。配置决定访问或发布角色。
+Windows 访问端 frpc-access.exe 与发布端 frpc.exe 使用同一构建。程序名确定默认角色，配置中的显式 role 优先。
 
 交叉构建 Linux x64 中继
 

@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,7 +18,7 @@ import (
 )
 
 type releaseConfig struct {
-	Version int               `json:"version" toml:"version"`
+	Version int               `json:"version,omitempty" toml:"version,omitempty"`
 	Relays  []multipath.Relay `json:"relays" toml:"relays"`
 	CAFile  string            `json:"caFile,omitempty" toml:"caFile,omitempty"`
 	CAPEM   string            `json:"caPem,omitempty" toml:"caPem,omitempty"`
@@ -30,8 +31,9 @@ type endpointLogConfig struct {
 
 type targetConfig struct {
 	Name       string `json:"name" toml:"name"`
-	Role       string `json:"role" toml:"role"`
-	Local      string `json:"local" toml:"local"`
+	Role       string `json:"role,omitempty" toml:"role,omitempty"`
+	Local      string `json:"local,omitempty" toml:"local,omitempty"`
+	LocalPort  int    `json:"localPort,omitempty" toml:"localPort,omitempty"`
 	ProbeLocal string `json:"probeLocal,omitempty" toml:"probeLocal,omitempty"`
 	CertFile   string `json:"certFile,omitempty" toml:"certFile,omitempty"`
 	KeyFile    string `json:"keyFile,omitempty" toml:"keyFile,omitempty"`
@@ -46,15 +48,25 @@ func readPanelConfig(path string) (releaseConfig, []byte, error) {
 	}
 	if isTOML(path) {
 		err = toml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))).DisallowUnknownFields().Decode(&cfg)
+	} else {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		if err = dec.Decode(&cfg); err == nil && dec.Decode(new(any)) != io.EOF {
+			err = errors.New("配置文件包含多余内容")
+		}
+	}
+	if err != nil {
 		return cfg, data, err
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err = dec.Decode(&cfg); err == nil && dec.Decode(new(any)) != io.EOF {
-		err = errors.New("配置文件包含多余内容")
+	for i, relay := range cfg.Relays {
+		cfg.Relays[i], err = relay.Normalize()
+		if err != nil {
+			return cfg, data, fmt.Errorf("relays[%d]: %w", i+1, err)
+		}
 	}
-	return cfg, data, err
+	return cfg, data, nil
 }
+
 func isTOML(path string) bool { return strings.EqualFold(filepath.Ext(path), ".toml") }
 
 func adjacentConfig(exe string) string {
@@ -70,6 +82,20 @@ func adjacentConfig(exe string) string {
 
 func marshalPanelConfig(path string, cfg releaseConfig) ([]byte, error) {
 	if isTOML(path) {
+		cfg.Relays = slices.Clone(cfg.Relays)
+		for i, relay := range cfg.Relays {
+			relay, err := relay.Normalize()
+			if err != nil {
+				return nil, err
+			}
+			if relay.Address != "" && relay.Address == relay.TCPAddress {
+				relay.Endpoint, relay.TCPAddress = relay.Address, ""
+			} else {
+				relay.UDPAddress = relay.Address
+			}
+			relay.Address = ""
+			cfg.Relays[i] = relay
+		}
 		return toml.Marshal(cfg)
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
@@ -87,9 +113,70 @@ func validAddress(s string, loopback bool) error {
 	}
 	return nil
 }
+func validBackendAddress(address string) error {
+	if err := validAddress(address, false); err != nil {
+		return err
+	}
+	host, _, _ := net.SplitHostPort(address)
+	if net.ParseIP(host).IsUnspecified() {
+		return errors.New("发布端必须填写具体的后端地址")
+	}
+	return nil
+}
+
+func roleForExecutable(exe string) string {
+	switch strings.TrimSuffix(strings.ToLower(filepath.Base(exe)), ".exe") {
+	case "frpc", "frpc-multipath":
+		return "backend"
+	case "frpc-access", "rdp-race":
+		return "ingress"
+	}
+	return ""
+}
+
+func executableRole() string {
+	exe, _ := os.Executable()
+	return roleForExecutable(exe)
+}
+
+func resolveLayout(cfg releaseConfig, defaultRole string) (releaseConfig, error) {
+	cfg.Relays = slices.Clone(cfg.Relays)
+	for i, relay := range cfg.Relays {
+		r, err := relay.Normalize()
+		if err != nil {
+			return releaseConfig{}, fmt.Errorf("relays[%d]: %w", i+1, err)
+		}
+		if r.Name == "" {
+			r.Name = r.Address
+		}
+		cfg.Relays[i] = r
+	}
+	cfg.Targets = slices.Clone(cfg.Targets)
+	for i := range cfg.Targets {
+		target := &cfg.Targets[i]
+		if target.Role == "" {
+			target.Role = defaultRole
+		}
+		if target.Role == "" {
+			return releaseConfig{}, fmt.Errorf("%s: 无法从程序名判断角色，请填写 role", target.Name)
+		}
+		if target.LocalPort != 0 {
+			if target.Local != "" || target.LocalPort < 1 || target.LocalPort > 65535 {
+				return releaseConfig{}, fmt.Errorf("%s: 请填写 local 或 1–65535 的 localPort，二选一", target.Name)
+			}
+			target.Local = net.JoinHostPort("127.0.0.1", strconv.Itoa(target.LocalPort))
+			target.LocalPort = 0
+		}
+	}
+	return cfg, validateLayout(cfg)
+}
+
 func validateLayout(cfg releaseConfig) error {
-	if cfg.Version != 1 || len(cfg.Targets) == 0 || len(cfg.Relays) == 0 {
-		return errors.New("请填写 version=1、至少一个目标和一台 frps")
+	if cfg.Version != 0 && cfg.Version != 1 {
+		return fmt.Errorf("不支持的配置版本 %d", cfg.Version)
+	}
+	if len(cfg.Targets) == 0 || len(cfg.Relays) == 0 {
+		return errors.New("请填写至少一个目标和一台 frps")
 	}
 	if cfg.Log.To != "" && !strings.EqualFold(filepath.Ext(cfg.Log.To), ".log") {
 		return errors.New("log.to 必须指向扩展名为 .log 的文件")
@@ -144,13 +231,18 @@ func validateLayout(cfg releaseConfig) error {
 				}
 			}
 		}
-		if err := validAddress(t.Local, true); err != nil {
-			return err
-		}
-		if t.Role == "backend" && t.ProbeLocal != "" {
-			return errors.New("只有访问端可设置回显诊断入口")
+		if t.Role == "backend" {
+			if err := validBackendAddress(t.Local); err != nil {
+				return fmt.Errorf("%s: %w", t.Name, err)
+			}
+			if t.ProbeLocal != "" {
+				return errors.New("只有访问端可设置回显诊断入口")
+			}
 		}
 		if t.Role == "ingress" {
+			if t.Local == "" {
+				return fmt.Errorf("%s: 请填写 local 或 localPort", t.Name)
+			}
 			for _, addr := range []string{t.Local, t.ProbeLocal} {
 				if addr == "" {
 					continue
@@ -187,7 +279,7 @@ func writeAtomic(path string, data []byte) error {
 	return commitConfig(name, path)
 }
 func savePanelConfig(path string, initial []byte, next releaseConfig) error {
-	if err := validateLayout(next); err != nil {
+	if _, err := resolveLayout(next, executableRole()); err != nil {
 		return err
 	}
 	unlock, err := exclusiveLock(path + ".edit.lock")

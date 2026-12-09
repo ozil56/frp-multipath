@@ -28,7 +28,8 @@ func resolvePath(config, file string) string {
 	return filepath.Join(filepath.Dir(config), file)
 }
 func prepareConfig(ctx context.Context, file string, c releaseConfig) ([]liveTarget, error) {
-	if err := validateLayout(c); err != nil {
+	c, err := resolveLayout(c, executableRole())
+	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}

@@ -306,6 +306,12 @@ func Listen(ctx context.Context, path string) (*RelayListener, error) {
 			return nil, err
 		}
 	}
+	if admin != nil {
+		admin.ports.UDP = listener.Addr().(*net.UDPAddr).Port
+		if tcp != nil {
+			admin.ports.TCP = tcp.Addr().(*net.TCPAddr).Port
+		}
+	}
 	registry := &pairRegistry{waiting: make(map[relayRole]*relayPeer), current: current}
 	go func() {
 		defer cancel()

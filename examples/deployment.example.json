@@ -1,19 +1,13 @@
 {
   "relays": [
     {
-      "name": "relay-1",
-      "address": "relay-1.example.net:6500",
-      "tcpAddress": "relay-1.example.net:6500"
+      "endpoint": "relay-1.example.net:6500"
     },
     {
-      "name": "relay-2",
-      "address": "relay-2.example.net:6500",
-      "tcpAddress": "relay-2.example.net:6500"
+      "endpoint": "relay-2.example.net:6500"
     },
     {
-      "name": "relay-3",
-      "address": "relay-3.example.net:6500",
-      "tcpAddress": "relay-3.example.net:6500"
+      "endpoint": "relay-3.example.net:6500"
     }
   ],
   "targets": [

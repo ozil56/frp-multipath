@@ -7,6 +7,32 @@
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
 
+    <el-card v-if="data?.ports" shadow="never">
+      <template #header><h2>Relay connection</h2></template>
+      <dl class="relay-ports">
+        <div><dt>QUIC / UDP</dt><dd>{{ data.ports.udp }}</dd></div>
+        <div><dt>TLS / TCP</dt><dd>{{ data.ports.tcp ?? 'Disabled' }}</dd></div>
+      </dl>
+      <label for="multi-relay-host">Relay hostname or IP address</label>
+      <el-input id="multi-relay-host" v-model="relayHost" class="relay-host" />
+      <label for="multi-relay-config">[[relays]] TOML</label>
+      <el-input
+        id="multi-relay-config"
+        type="textarea"
+        :model-value="relaySnippet"
+        :rows="4"
+        readonly
+      />
+      <div class="relay-copy">
+        <el-button type="primary" :disabled="!relaySnippet" @click="copyRelay(false)">
+          {{ relayCopied === 'current' ? 'Copied' : 'Copy [[relays]]' }}
+        </el-button>
+        <el-button :disabled="!relaySnippet" @click="copyRelay(true)">
+          {{ relayCopied === 'legacy' ? 'Copied' : 'Copy for 2.4.0–2.4.1' }}
+        </el-button>
+      </div>
+    </el-card>
+
     <el-card v-if="data" shadow="never">
       <template #header><h2>Manage credentials</h2></template>
       <el-radio-group v-model="mode" :disabled="busy" aria-label="Credential action" @change="clearResult">
@@ -122,10 +148,28 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { multiRelay, type RelayTarget, type RelayTargets } from '../api/multiRelay'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { formatRelayTOML, multiRelay, type RelayTarget, type RelayTargets } from '../api/multiRelay'
 
 const data = ref<RelayTargets>()
+const relayHost = ref(window.location.hostname)
+const relayCopied = ref<'current' | 'legacy' | ''>('')
+const previewLegacy = ref(false)
+const relaySnippet = computed(() => formatRelayTOML(relayHost.value, data.value?.ports, previewLegacy.value))
+watch([relayHost, () => data.value?.ports], () => { relayCopied.value = '' })
+
+async function copyRelay(legacy: boolean) {
+  const snippet = formatRelayTOML(relayHost.value, data.value?.ports, legacy)
+  if (!snippet) return
+  previewLegacy.value = legacy
+  try {
+    await navigator.clipboard.writeText(snippet)
+    relayCopied.value = legacy ? 'legacy' : 'current'
+  } catch {
+    error.value = 'Clipboard unavailable. Select and copy the TOML snippet manually.'
+  }
+}
+
 const name = ref('')
 const mode = ref('create')
 const pasted = ref('')
@@ -307,6 +351,13 @@ onBeforeUnmount(clearViewedCredential)
   align-items: center;
 }
 .credential-form { margin-top: 12px; }
+.relay-ports, .relay-copy { display: flex; flex-wrap: wrap; gap: 12px; }
+.relay-ports { column-gap: 24px; margin: 0 0 16px; }
+.relay-ports div { display: flex; gap: 8px; }
+.relay-ports dd { margin: 0; }
+.relay-host { max-width: 460px; margin-bottom: 12px; }
+.relay-copy { margin-top: 12px; }
+.relay-copy .el-button { margin-left: 0; }
 h1, h2 { margin: 0; }
 h2 { font-size: 16px; }
 label { display: block; margin-bottom: 6px; }

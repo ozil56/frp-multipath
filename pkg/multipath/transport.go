@@ -27,10 +27,29 @@ const (
 )
 
 type Relay struct {
-	Name       string `json:"name" toml:"name"`
-	Address    string `json:"address" toml:"address"`
+	Name       string `json:"name,omitempty" toml:"name,omitempty"`
+	Endpoint   string `json:"endpoint,omitempty" toml:"endpoint,omitempty"`
+	UDPAddress string `json:"udpAddress,omitempty" toml:"udpAddress,omitempty"`
+	Address    string `json:"address,omitempty" toml:"address,omitempty"`
 	TCPAddress string `json:"tcpAddress,omitempty" toml:"tcpAddress,omitempty"`
 	ServerName string `json:"serverName,omitempty" toml:"serverName,omitempty"`
+}
+
+func (r Relay) Normalize() (Relay, error) {
+	switch {
+	case r.Endpoint != "":
+		if r.Address != "" || r.UDPAddress != "" || r.TCPAddress != "" {
+			return Relay{}, errors.New("use endpoint by itself or specify the transport addresses")
+		}
+		r.Address, r.TCPAddress = r.Endpoint, r.Endpoint
+	case r.UDPAddress != "":
+		if r.Address != "" {
+			return Relay{}, errors.New("specify udpAddress or legacy address, not both")
+		}
+		r.Address = r.UDPAddress
+	}
+	r.Endpoint, r.UDPAddress = "", ""
+	return r, nil
 }
 
 type ClientConfig struct {
@@ -194,6 +213,13 @@ func NewPathClient(cfg ClientConfig, receive func([]byte, bool, string)) (*Clien
 	c := &Client{receive: receive, demandChange: make(chan struct{}, 1)}
 	var derivedTrust *x509.CertPool
 	for _, r := range cfg.Relays {
+		r, err := r.Normalize()
+		if err != nil {
+			return nil, err
+		}
+		if r.Name == "" {
+			r.Name = r.Address
+		}
 		host, port, err := net.SplitHostPort(r.Address)
 		if err != nil || host == "" || port == "" || r.Name == "" || names[r.Name] || addresses[r.Address] {
 			return nil, fmt.Errorf("invalid or duplicate relay %q", r.Name)

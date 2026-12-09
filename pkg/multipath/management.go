@@ -87,8 +87,14 @@ type managementState struct {
 	DisabledFileTargets []string        `json:"disabledFileTargets,omitempty"`
 }
 
+type relayListenPorts struct {
+	UDP int `json:"udp"`
+	TCP int `json:"tcp,omitempty"`
+}
+
 type relayManagement struct {
 	base   ServerConfig
+	ports  relayListenPorts
 	active atomic.Pointer[relaySnapshot]
 	mu     sync.Mutex
 	state  managementState
@@ -341,8 +347,9 @@ func (m *relayManagement) view() any {
 		rows = append(rows, targetView{row.Name, "dashboard", true})
 	}
 	return struct {
-		Targets []targetView `json:"targets"`
-	}{rows}
+		Targets []targetView     `json:"targets"`
+		Ports   relayListenPorts `json:"ports"`
+	}{rows, m.ports}
 }
 
 func decodeOne(r io.Reader, out any) error {
