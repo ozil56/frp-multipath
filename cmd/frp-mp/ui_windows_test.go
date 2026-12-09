@@ -36,7 +36,7 @@ func TestNativeRelayPanel(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(root, "config.example.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	status := fmt.Sprintf(`{"at":%q,"pid":123,"targets":[{"name":"桌面","role":"ingress","local":"127.0.0.1:16386","paths":[{"name":"第一台","relay":"第一台","endpoint":"198.51.100.5:6500","transport":"quic","ready":true,"datagramRx":6},{"name":"第一台/tcp","relay":"第一台","endpoint":"198.51.100.6:6501","transport":"tcp","ready":false,"lastDialError":{"reason":"test offline"}}],"traffic":{"tcpActive":1,"udpActive":2}}]}`, time.Now().UTC().Format(time.RFC3339Nano))
+	status := fmt.Sprintf(`{"at":%q,"pid":123,"targets":[{"name":"桌面","role":"ingress","local":"127.0.0.1:16386","paths":[{"name":"第一台","relay":"第一台","endpoint":"198.51.100.5:6500","transport":"quic","ready":true,"datagramRx":6},{"name":"第一台/tcp","relay":"第一台","endpoint":"198.51.100.6:6501","transport":"tcp","ready":false,"lastDialError":{"reason":"test offline"}}],"traffic":{"tcpActive":1,"udpActive":2}},{"name":"办公室","role":"ingress","local":"127.0.0.1:16387","phase":"idle","paths":[{"name":"第二台","relay":"第二台","endpoint":"203.0.113.7:6502","transport":"quic","ready":false}]}]}`, time.Now().UTC().Format(time.RFC3339Nano))
 	p := endpointPanel{file: filepath.Join(root, "config.json")}
 	stop, err := serveStatus(context.Background(), p.file, func(w io.Writer) { _, _ = io.WriteString(w, status+"\n") })
 	if err != nil {
@@ -71,16 +71,41 @@ func exercisePanel(p *endpointPanel, initial releaseConfig) error {
 		return fmt.Errorf("live status table: %d %s %s", count, textOf(p.headline), textOf(p.details))
 	}
 	header, _, _ := win("SendMessageW").Call(p.table, 0x101f, 0, 0)
-	if columns, _, _ := win("SendMessageW").Call(header, 0x1200, 0, 0); columns != 4 {
-		return fmt.Errorf("live status panel has %d columns, expected 4", columns)
+	if columns, _, _ := win("SendMessageW").Call(header, 0x1200, 0, 0); columns != 3 {
+		return fmt.Errorf("live status panel has %d columns, expected 3", columns)
 	}
 	for i, expected := range []string{"198.51.100.5:6500", "198.51.100.6:6501"} {
 		var buffer [80]uint16
-		row := item{sub: 1, text: &buffer[0], max: int32(len(buffer))}
+		row := item{sub: 0, text: &buffer[0], max: int32(len(buffer))}
 		win("SendMessageW").Call(p.table, 0x1073, uintptr(i), uintptr(unsafe.Pointer(&row)))
 		if got := windows.UTF16ToString(buffer[:]); got != expected {
 			return fmt.Errorf("relay row %d shows %q, expected %q", i, got, expected)
 		}
+	}
+	if targets, _, _ := win("SendMessageW").Call(p.targetTable, 0x1004, 0, 0); targets != 2 {
+		return fmt.Errorf("expected two selectable forwarding targets, got %d", targets)
+	}
+	// Drive the native control so its LVN_ITEMCHANGED notification takes
+	// the same path as a mouse click or keyboard selection.
+	second := item{state: 3, stateMask: 3}
+	win("SendMessageW").Call(p.targetTable, 0x102b, 1, uintptr(unsafe.Pointer(&second)))
+	checkOffice := func() error {
+		count, _, _ := win("SendMessageW").Call(p.table, 0x1004, 0, 0)
+		var buffer [80]uint16
+		row := item{text: &buffer[0], max: int32(len(buffer))}
+		win("SendMessageW").Call(p.table, 0x1073, 0, uintptr(unsafe.Pointer(&row)))
+		if count != 1 || windows.UTF16ToString(buffer[:]) != "203.0.113.7:6502" ||
+			!strings.Contains(textOf(p.headline), "办公室") || strings.Contains(textOf(p.details), "test offline") {
+			return fmt.Errorf("office selection did not filter paths and diagnostics: %d %s", count, textOf(p.headline))
+		}
+		return nil
+	}
+	if err := checkOffice(); err != nil {
+		return err
+	}
+	p.refreshStatus()
+	if err := checkOffice(); err != nil {
+		return fmt.Errorf("refresh did not retain target selection: %w", err)
 	}
 	win("SendMessageW").Call(p.hw, 0x10, 0, 0)
 	visible, _, _ := win("IsWindowVisible").Call(p.hw)

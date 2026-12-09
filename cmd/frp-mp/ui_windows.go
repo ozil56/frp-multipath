@@ -28,6 +28,8 @@ const (
 	panelQUIC
 	panelTCP
 	panelSAN
+	panelTargets
+	panelBranchesTitle
 	panelTrayEvent = 0x8000 + 61
 	panelShow      = 0x8000 + 62
 )
@@ -44,6 +46,11 @@ type endpointPanel struct {
 	statusPage, settingsPage                              []uintptr
 	group                                                 *[]uintptr
 	headline, table, details, updated, feedback, certInfo uintptr
+	targetTable                                           uintptr
+	status                                                panelSnapshot
+	statusErr                                             error
+	selectedTarget                                        string
+	fillingTargets                                        bool
 	cfg                                                   releaseConfig
 	initial                                               []byte
 	selected                                              int
@@ -215,6 +222,11 @@ func (p *endpointPanel) proc(h, m, wp, lp uintptr) uintptr {
 		return 0
 	case 0x111:
 		p.command(int(wp&65535), int((wp>>16)&65535))
+		return 0
+	case 0x4e:
+		if lp != 0 {
+			p.targetSelectionChanged((*listNotice)(unsafe.Pointer(lp)))
+		}
 		return 0
 	case 0x113:
 		p.refreshStatus()
