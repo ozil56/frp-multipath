@@ -14,7 +14,7 @@ import (
 	"github.com/fatedier/frp/pkg/multipath"
 )
 
-func TestLocalConnectionTakesOverTarget(t *testing.T) {
+func TestConcurrentAccessToSameTarget(t *testing.T) {
 	for _, mode := range []struct {
 		name          string
 		relays, paths int
@@ -94,6 +94,21 @@ func TestLocalConnectionTakesOverTarget(t *testing.T) {
 					}()
 				}
 			}()
+			udpAddr, err := net.ResolveUDPAddr("udp4", echo.Addr().String())
+			check(err)
+			udpEcho, err := net.ListenUDP("udp4", udpAddr)
+			check(err)
+			defer udpEcho.Close()
+			go func() {
+				buf := make([]byte, 2048)
+				for {
+					n, source, err := udpEcho.ReadFromUDP(buf)
+					if err != nil {
+						return
+					}
+					_, _ = udpEcho.WriteToUDP(buf[:n], source)
+				}
+			}()
 			start := func(role, local string) liveTarget {
 				t.Helper()
 				targets, err := prepareConfig(ctx, filepath.Join(dir, "config.toml"), releaseConfig{
@@ -127,31 +142,40 @@ func TestLocalConnectionTakesOverTarget(t *testing.T) {
 				}
 			}
 
-			a1 := connect(a)
-			exchange(a1, "client A")
+			datagrams := func(target liveTarget, want string) {
+				t.Helper()
+				conn, err := net.Dial("udp4", target.config.Local)
+				check(err)
+				defer conn.Close()
+				buf := make([]byte, 2048)
+				until := time.Now().Add(5 * time.Second)
+				for time.Now().Before(until) {
+					check(conn.SetDeadline(time.Now().Add(350 * time.Millisecond)))
+					_, err = io.WriteString(conn, want)
+					check(err)
+					n, err := conn.Read(buf)
+					if err == nil {
+						if string(buf[:n]) != want {
+							t.Fatalf("datagram routed to wrong visit: %q", buf[:n])
+						}
+						return
+					}
+				}
+				t.Fatal("datagram was not forwarded")
+			}
+			a1, b1 := connect(a), connect(b)
+			exchange(a1, "client A existing stream")
+			exchange(b1, "client B independent stream")
+			datagrams(a, "UDP A")
+			datagrams(b, "UDP B")
 			check(a1.Close())
-			wait("first client did not enter grace", func() bool { return a.ep.phase() == "grace" })
-			b1 := connect(b)
-			exchange(b1, "client B takes over in grace")
-			wait("first visit kept reconnecting", func() bool {
-				return a.ep.phase() == "superseded" && len(a.paths.Ready()) == 0
-			})
-
 			a2 := connect(a)
-			exchange(a2, "client A opens a fresh session")
-			wait("second visit was not displaced", func() bool {
-				return b.ep.phase() == "superseded" && len(b.paths.Ready()) == 0
-			})
-			check(b1.SetReadDeadline(time.Now().Add(time.Second)))
-			var byteRead [1]byte
-			_, err = b1.Read(byteRead[:])
-			if err == nil {
-				t.Fatal("displaced local TCP connection was not closed")
-			}
-			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
-				t.Fatal("displaced session was left open")
-			}
-			exchange(a2, "new session remains usable")
+			exchange(a2, "client A opens a new TCP connection")
+			exchange(b1, "client B stays connected while A reconnects")
+			check(b1.Close())
+			b2 := connect(b)
+			exchange(b2, "client B reconnects")
+			exchange(a2, "client A stays connected while B reconnects")
 		})
 	}
 }

@@ -13,6 +13,8 @@ const keyALPN = "frp-rdp-multipath/2"
 const keyTCPALPN = "frp-rdp-multipath-tcp/2"
 const visitALPN = "frp-rdp-multipath/3"
 const visitTCPALPN = "frp-rdp-multipath-tcp/3"
+const concurrentALPN = "frp-multipath/4"
+const concurrentTCPALPN = "frp-multipath-tcp/4"
 const proofLabel = "EXPORTER-FRP-RDP-MULTIPATH-V2"
 
 var targetName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -78,7 +80,7 @@ func authenticatePath(r io.Reader, state tls.ConnectionState, credentials map[st
 	if _, err := io.ReadFull(r, prefix[:]); err != nil {
 		return "", visit, err
 	}
-	if prefix[0] > 1 || prefix[1] == 0 || prefix[1] > 64 || (withVisit && prefix[0] != 0) {
+	if prefix[0] > 1 || prefix[1] == 0 || prefix[1] > 64 || (withVisit && !concurrentProtocol(state.NegotiatedProtocol) && prefix[0] != 0) {
 		return "", visit, errors.New("invalid multipath registration")
 	}
 	signed := int(prefix[1])
@@ -100,7 +102,7 @@ func authenticatePath(r io.Reader, state tls.ConnectionState, credentials map[st
 	}
 	if withVisit {
 		copy(visit[:], payload[prefix[1]:signed])
-		if visit == (visitID{}) {
+		if visit == (visitID{}) && prefix[0] == 0 {
 			return "", visit, errors.New("invalid multipath visit")
 		}
 	}

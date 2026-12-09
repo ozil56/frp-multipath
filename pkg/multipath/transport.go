@@ -1,4 +1,4 @@
-// Package multipath provides independent relay paths for one fixed pair of endpoints.
+// Package multipath provides independent relay paths between access and publishing endpoints.
 package multipath
 
 import (
@@ -59,6 +59,7 @@ type ClientConfig struct {
 	KeyFile                  string  `json:"keyFile"`
 	Target, Role, Credential string
 	CAPEM                    string
+	ConcurrentAccess         bool
 	// OnSuperseded is called when a later visit has replaced this access attempt.
 	OnSuperseded func()
 }
@@ -164,6 +165,8 @@ type pathQueues struct {
 type Client struct {
 	paths        []*clientPath
 	receive      func([]byte, bool, string)
+	visit        visitID
+	publisher    *publishedVisits
 	startOnce    sync.Once
 	requested    atomic.Bool
 	superseded   atomic.Bool
@@ -216,11 +219,18 @@ func NewPathClient(cfg ClientConfig, receive func([]byte, bool, string)) (*Clien
 		if cfg.Role == "ingress" {
 			base.NextProtos = []string{visitALPN, keyALPN}
 			tcpProtocols = []string{visitTCPALPN, keyTCPALPN}
+			if cfg.ConcurrentAccess {
+				base.NextProtos = append([]string{concurrentALPN}, base.NextProtos...)
+				tcpProtocols = append([]string{concurrentTCPALPN}, tcpProtocols...)
+			}
 		}
 	}
 	names := make(map[string]bool)
 	addresses := make(map[string]bool)
 	c := &Client{receive: receive, onSuperseded: cfg.OnSuperseded, demandChange: make(chan struct{}, 1)}
+	if credential != nil && cfg.Role == "backend" {
+		c.publisher = &publishedVisits{active: make(map[visitID]*publishedVisit)}
+	}
 	var derivedTrust *x509.CertPool
 	for _, r := range cfg.Relays {
 		r, err := r.Normalize()
@@ -274,7 +284,10 @@ func (c *Client) Start(ctx context.Context) {
 func (c *Client) runPaths(ctx context.Context) {
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
-	visit := newVisitID()
+	visit := c.visit
+	if visit == (visitID{}) {
+		visit = newVisitID()
+	}
 	var supersede sync.Once
 	displaced := func() {
 		if run.Err() != nil {
@@ -362,6 +375,23 @@ func (c *Client) runDemand(ctx context.Context) {
 }
 
 func (c *Client) Stats() []PathStats {
+	stats := c.pathStats()
+	if c.publisher == nil {
+		return stats
+	}
+	c.publisher.mu.Lock()
+	defer c.publisher.mu.Unlock()
+	for _, visit := range c.publisher.active {
+		for i, path := range visit.paths.pathStats() {
+			if path.Ready && !stats[i].Ready {
+				stats[i] = path
+			}
+		}
+	}
+	return stats
+}
+
+func (c *Client) pathStats() []PathStats {
 	stats := make([]PathStats, 0, len(c.paths))
 	for _, p := range c.paths {
 		endpoint := p.relay.Address
@@ -390,6 +420,14 @@ func (c *Client) Stats() []PathStats {
 
 func (c *Client) Ready() []string {
 	var out []string
+	if c.publisher != nil {
+		for _, path := range c.Stats() {
+			if path.Ready {
+				out = append(out, path.Name)
+			}
+		}
+		return out
+	}
 	for _, p := range c.paths {
 		if p.active.Load() != nil {
 			out = append(out, p.name)

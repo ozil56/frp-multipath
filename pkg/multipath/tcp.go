@@ -21,11 +21,12 @@ const tcpDatagramBit uint32 = 1 << 31
 var tcpKeepalive = net.KeepAliveConfig{Enable: true, Idle: 12 * time.Second, Interval: 3 * time.Second, Count: 3}
 
 type tcpPeer struct {
-	identity  relayRole
+	identity  relayPathKey
 	conn      *tls.Conn
 	done      chan struct{}
 	closeOnce sync.Once
 	partner   *tcpPeer // protected by tcpRegistry.mu
+	pairTimer *time.Timer
 }
 
 func (p *tcpPeer) close() {
@@ -46,7 +47,7 @@ func (p *tcpPeer) abort() {
 
 type tcpRegistry struct {
 	mu    sync.Mutex
-	roles map[relayRole]*tcpPeer
+	roles map[relayPathKey]*tcpPeer
 }
 
 func makeRelaySnapshot(base *tls.Config, partners, credentials map[string]string) *relaySnapshot {
@@ -54,6 +55,8 @@ func makeRelaySnapshot(base *tls.Config, partners, credentials map[string]string
 	tc.NextProtos = nil
 	for _, protocol := range base.NextProtos {
 		switch protocol {
+		case concurrentALPN:
+			tc.NextProtos = append(tc.NextProtos, concurrentTCPALPN)
 		case visitALPN:
 			tc.NextProtos = append(tc.NextProtos, visitTCPALPN)
 		case keyALPN:
@@ -77,7 +80,7 @@ func startTCPRelayWithState(ctx context.Context, addr string, current func() *re
 	if err != nil {
 		return nil, err
 	}
-	reg := &tcpRegistry{roles: make(map[relayRole]*tcpPeer)}
+	reg := &tcpRegistry{roles: make(map[relayPathKey]*tcpPeer)}
 	go func() {
 		stop := context.AfterFunc(ctx, func() { l.Close() })
 		defer stop()
@@ -121,7 +124,7 @@ func (r *tcpRegistry) serve(ctx context.Context, c *tls.Conn, snapshot *relaySna
 		return
 	}
 	state := c.ConnectionState()
-	if state.NegotiatedProtocol != tcpALPN && state.NegotiatedProtocol != keyTCPALPN && state.NegotiatedProtocol != visitTCPALPN {
+	if state.NegotiatedProtocol != tcpALPN && state.NegotiatedProtocol != keyTCPALPN && !visitProtocol(state.NegotiatedProtocol) {
 		return
 	}
 	slot, visit, err := authenticatePath(c, state, snapshot.credentials)
@@ -130,26 +133,39 @@ func (r *tcpRegistry) serve(ctx context.Context, c *tls.Conn, snapshot *relaySna
 	}
 	c.SetDeadline(time.Time{})
 	role := snapshot.role(slot)
-	visitCtx, releaseVisit, admitted := role.admitVisit(visit)
+	defer role.onRevoke(me.abort)()
+	visitCtx, releaseVisit, admitted := context.Background(), func() {}, true
+	var pairingVisit visitID
+	if concurrentProtocol(state.NegotiatedProtocol) {
+		visitors := &role.lease.tcpVisitors
+		if visit == (visitID{}) {
+			visitors.watch(ctx, c)
+			return
+		}
+		pairingVisit = visit
+		releaseVisit, admitted = visitors.admit(visit, role.publisher())
+	} else {
+		visitCtx, releaseVisit, admitted = role.admitVisit(visit)
+	}
 	if !admitted {
-		c.SetWriteDeadline(time.Now().Add(time.Second))
-		_, _ = io.WriteString(c, supersededMarker)
+		if pairingVisit == (visitID{}) {
+			c.SetWriteDeadline(time.Now().Add(time.Second))
+			_, _ = io.WriteString(c, supersededMarker)
+		}
 		return
 	}
 	defer releaseVisit()
 	stopVisit := context.AfterFunc(visitCtx, me.abort)
 	defer stopVisit()
-	me.identity = role
-	opposite := snapshot.role(snapshot.partners[slot])
-	onRevoke := role.onRevoke(me.abort)
-	defer onRevoke()
+	me.identity = relayPathKey{role, pairingVisit}
+	opposite := relayPathKey{snapshot.role(snapshot.partners[slot]), pairingVisit}
 	var obsolete, formerPartner *tcpPeer
 	r.mu.Lock()
 	if role.revoked() || visitCtx.Err() != nil {
 		r.mu.Unlock()
 		return
 	}
-	if obsolete = r.roles[role]; obsolete != nil {
+	if obsolete = r.roles[me.identity]; obsolete != nil {
 		// Authentication has completed. A new socket for this fixed role
 		// replaces the old generation without waiting for kernel retransmits.
 		// Detach the old partner too: a byte stream cannot be spliced halfway
@@ -159,10 +175,16 @@ func (r *tcpRegistry) serve(ctx context.Context, c *tls.Conn, snapshot *relaySna
 			delete(r.roles, opposite)
 		}
 	}
-	r.roles[role] = me
+	r.roles[me.identity] = me
 	other := r.roles[opposite]
 	if other != nil {
 		me.partner, other.partner = other, me
+		if other.pairTimer != nil {
+			other.pairTimer.Stop()
+		}
+	} else if pairingVisit != (visitID{}) {
+		me.pairTimer = time.AfterFunc(20*time.Second, me.abort)
+		defer me.pairTimer.Stop()
 	}
 	r.mu.Unlock()
 	if obsolete != nil {
@@ -176,8 +198,8 @@ func (r *tcpRegistry) serve(ctx context.Context, c *tls.Conn, snapshot *relaySna
 	}
 	<-me.done
 	r.mu.Lock()
-	if r.roles[role] == me {
-		delete(r.roles, role)
+	if r.roles[me.identity] == me {
+		delete(r.roles, me.identity)
 	}
 	r.mu.Unlock()
 }

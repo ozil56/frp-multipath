@@ -1,10 +1,10 @@
-## FRP Multipath 2.4.4
+## FRP Multipath 2.4.5
 
 FRP Multipath 为远程桌面等实时 TCP/UDP 应用提供多中继转发。访问端和发布端可通过多台独立中继并行传输。
 
 ### 同一目标的访问切换
 
-在另一台访问机发起连接时，通过认证的新访问可以接管目标。TCP 和 QUIC / UDP 使用同一访问会话。被接管的访问端会主动关闭本机转发会话并显示接管状态。重新打开本机转发连接即可发起下一次访问。
+同一个目标可同时服务多个访问端。每个访问端的 TCP 和 QUIC / UDP 分支使用各自独立的会话，发布端分别创建面向实际服务的连接。Windows RDP 在自己的协议层处理桌面交接及自动重连。
 
 ### 简化 TOML
 
@@ -43,7 +43,7 @@ credential = "REPLACE_DESKTOP_KEY"
 
 ### 下载
 
-- `FRP-Multipath-2.4.4.zip` 包含 Windows x64 访问端、发布端、Linux x64 和 Windows x64 中继，以及配置示例和部署指南。
-- `FRP-Multipath-2.4.4-source.zip` 包含本次发布的源码。用 `SHA256SUMS.txt` 校验两个压缩包。
+- `FRP-Multipath-2.4.5.zip` 包含 Windows x64 访问端、发布端、Linux x64 和 Windows x64 中继，以及配置示例和部署指南。
+- `FRP-Multipath-2.4.5-source.zip` 包含本次发布的源码。用 `SHA256SUMS.txt` 校验两个压缩包。
 
-[README 与三端配置示例](https://github.com/ozil56/frp-multipath/blob/v2.4.4/README.md) · [部署指南](https://github.com/ozil56/frp-multipath/blob/v2.4.4/doc/multipath-setup.md) · [中继管理页说明](https://github.com/ozil56/frp-multipath/blob/v2.4.4/doc/multi-relay-management.md)
+[README 与三端配置示例](https://github.com/ozil56/frp-multipath/blob/v2.4.5/README.md) · [部署指南](https://github.com/ozil56/frp-multipath/blob/v2.4.5/doc/multipath-setup.md) · [中继管理页说明](https://github.com/ozil56/frp-multipath/blob/v2.4.5/doc/multi-relay-management.md)

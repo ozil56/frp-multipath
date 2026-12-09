@@ -4,7 +4,7 @@
 
 ## 生成三端配置
 
-在 [v2.4.4](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.4) 下载 `FRP-Multipath-2.4.4.zip` 并解压。可以在 [frps 管理页](multi-relay-management.md) 生成共享密钥，再按下文手工配置。需要一次生成三端配置时，将包根目录的 `deployment.example.json` 复制为 `deployment.json`，把中继地址和目标换成自己的，再用 PowerShell 从解压目录运行以下命令。输出目录应尚不存在。
+在 [v2.4.5](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.5) 下载 `FRP-Multipath-2.4.5.zip` 并解压。可以在 [frps 管理页](multi-relay-management.md) 生成共享密钥，再按下文手工配置。需要一次生成三端配置时，将包根目录的 `deployment.example.json` 复制为 `deployment.json`，把中继地址和目标换成自己的，再用 PowerShell 从解压目录运行以下命令。输出目录应尚不存在。
 
 ```powershell
 $p = Start-Process .\windows-frpc\frpc.exe -ArgumentList 'init -spec deployment.json -out private-profiles' -Wait -PassThru
@@ -70,4 +70,4 @@ credential = "REPLACE_DESKTOP"
 
 关闭窗口会将面板隐藏到托盘。需要终止便携运行的程序时，从托盘菜单选择「退出」。
 
-在另一台访问机连接同一个目标时，新通过认证的访问可接管目标。被接管的访问端会释放当前分支并显示「已被其他访问端接管」。重新打开本机转发连接即可发起一次新的访问。
+多个访问端可连接同一个目标，每个访问端独立使用配置的中继分支。目标应用负责处理各自的会话，例如 Windows 远程桌面由 Windows 负责桌面交接及自动重连。

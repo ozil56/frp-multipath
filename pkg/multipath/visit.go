@@ -25,8 +25,14 @@ func newVisitID() (id visitID) {
 }
 
 func visitProtocol(protocol string) bool {
-	return protocol == visitALPN || protocol == visitTCPALPN
+	return protocol == visitALPN || protocol == visitTCPALPN || concurrentProtocol(protocol)
 }
+
+func concurrentProtocol(protocol string) bool {
+	return protocol == concurrentALPN || protocol == concurrentTCPALPN
+}
+
+func (r relayRole) publisher() bool { return strings.HasSuffix(r.slot, "/backend") }
 
 func expectPair(r io.Reader) error {
 	var marker [4]byte

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const releaseVersion = "2.4.4"
+const releaseVersion = "2.4.5"
 
 var errAlreadyRunning = errors.New("此目录已有转发进程")
 

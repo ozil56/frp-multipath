@@ -48,25 +48,30 @@ func prepareConfig(ctx context.Context, file string, c releaseConfig) ([]liveTar
 			seen[identity.DNSNames[0]] = true
 		}
 		ep := newEndpoint(ctx, t.Role == "backend", t.Local)
+		cc.ConcurrentAccess = !ep.backend
 		cc.OnSuperseded = ep.onSuperseded
 		client, err := multipath.NewPathClient(cc, ep.receiveFrom)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", t.Name, err)
 		}
-		ep.branches = make(map[string]*[2]branchCounts)
-		for _, p := range client.Stats() {
-			ep.branches[p.Name] = new([2]branchCounts)
-		}
+		attachPaths(ep, client)
 		if !ep.backend {
 			ep.demand.set = client.SetDemand
 			ep.demand.rearm = client.RearmAccess
 			ep.demand.taken = client.Superseded
 		}
-		ep.send = client.Broadcast
-		ep.ready = func() bool { return len(client.Ready()) > 0 }
 		out = append(out, liveTarget{t, ep, client})
 	}
 	return out, nil
+}
+
+func attachPaths(ep *endpoint, client *multipath.Client) {
+	ep.branches = make(map[string]*[2]branchCounts)
+	for _, p := range client.Stats() {
+		ep.branches[p.Name] = new([2]branchCounts)
+	}
+	ep.send = client.Broadcast
+	ep.ready = func() bool { return len(client.Ready()) > 0 }
 }
 
 type generation struct {
@@ -90,7 +95,23 @@ func (g *generation) start(ctx context.Context) error {
 	}
 	for _, t := range g.targets {
 		if t.ep.backend {
-			t.paths.Start(ctx)
+			t.paths.StartPublisher(ctx, func(run context.Context, client *multipath.Client) func([]byte, bool, string) {
+				ep := newEndpoint(run, true, t.config.Local)
+				attachPaths(ep, client)
+				go func() {
+					tick := time.NewTicker(time.Second)
+					defer tick.Stop()
+					for {
+						select {
+						case <-run.Done():
+							return
+						case now := <-tick.C:
+							ep.prune(now)
+						}
+					}
+				}()
+				return ep.receiveFrom
+			})
 		} else {
 			t.paths.StartOnDemand(ctx)
 		}
