@@ -4,7 +4,7 @@
 
 ## 查看端口与复制中继配置
 
-**Relay connection** 显示本台 frps 实际监听的 **QUIC / UDP** 和 **TLS / TCP** 端口。点击 **Copy [[relays]]** 复制本台的 TOML 配置块。域名默认取自管理页，可改填客户端实际使用的公网域名或 IP。frpc 配置多台中继时，把每台复制得到的块依次贴到同一个 TOML 文件。v2.4.0 和 v2.4.1 的端点可以用 **Copy for 2.4.0–2.4.1**。
+**Relay connection** 显示本台 frps 实际监听的 **QUIC / UDP** 和 **TLS / TCP** 端口。点击 **Copy [[relays]]** 复制本台的 TOML 配置块。域名默认取自管理页，可改填客户端实际使用的公网域名或 IP。配置多台中继时，把每台复制得到的块依次贴到同一个 TOML 文件。
 
 ## 添加目标
 
@@ -21,11 +21,11 @@
 - 点击目标行的 **View key** 查看或复制当前生效的共享密钥。配置文件和网页录入的目标都支持。此操作要求配置并使用 Dashboard 用户名和密码。
 - **Edit** 可以修改目标名或更换密钥。密钥留空会沿用现有值。更改会关闭该目标在当前中继上的连接。请把新名称或新密钥填到发布端、访问端及其他使用的中继。
 - **Delete** 确认后立即删除本机目标并关闭该目标在本机的连接。其他目标和其他中继独立运行。
-- 网页编辑或删除配置文件中的共享密钥目标时，结果保存在本机管理状态中，优先于 `relay.json` 的原条目。恢复配置时请成套保留 `relay.json` 与 `targets.json`。老版本使用客户端证书身份配置的目标仍通过文件维护。
+- 网页编辑或删除配置文件中的共享密钥目标时，结果保存在本机管理状态中，优先于 `relay.json` 的条目。恢复配置时请成套保留 `relay.json` 与 `targets.json`。使用客户端证书认证的目标通过 `relay.json` 维护。
 
 ## 启用管理页
 
-每台 frps 的 `frps.toml` 需要启用 Dashboard，并设置管理用户名和密码。已有 Dashboard 可沿用原配置。下面以只监听中继本机的管理页为例，按实际部署选择安全的访问方式。
+在每台 frps 的 `frps.toml` 启用 Dashboard，并设置管理用户名和密码。下面以只监听中继本机的管理页为例。
 
 ```toml
 webServer.addr = "127.0.0.1"
@@ -44,4 +44,4 @@ webServer.password = "REPLACE_WITH_YOUR_DASHBOARD_PASSWORD"
 }
 ```
 
-使用 Windows 中继时，将示例路径替换为 Windows 上的绝对路径。为运行 frps 的账户创建文件的父目录，Linux 权限设为 `0700`。程序将管理页新增的目标保存到这台 frps 的 `targets.json`，请按含密钥的配置文件备份。原先在 `relay.json` 的 `pairs` 中配置的目标继续生效。
+使用 Windows 中继时，将示例路径替换为 Windows 上的绝对路径。为运行 frps 的账户创建文件的父目录，Linux 权限设为 `0700`。程序将管理页新增的目标保存到这台 frps 的 `targets.json`，请按含密钥的配置文件备份。也可以在 `relay.json` 的 `pairs` 中配置目标。

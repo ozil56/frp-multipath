@@ -22,7 +22,7 @@ FRP Multipath 是基于 frp 的 TCP/UDP 多中继转发工具，最初为改善 
 
 ## 开始使用
 
-1. 下载并解压 [v2.4.2](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.2) 的 `FRP-Multipath-2.4.2.zip`。访问端和发布端支持 Windows x64，中继支持 Linux x64 和 Windows x64。
+1. 下载并解压 [v2.4.3](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.3) 的 `FRP-Multipath-2.4.3.zip`。访问端和发布端支持 Windows x64，中继支持 Linux x64 和 Windows x64。
 2. 在各中继上运行增强版 `frps`。分别在发布端和访问端的程序旁准备同名 TOML。发布端用 `frpc.exe` 和 `frpc.toml`，访问端用 `frpc-access.exe` 和 `frpc-access.toml`。每个端点只需一份 TOML，依次写入所有中继。
 3. 从解压后的目录直接运行两端程序。访问机上的应用连接 TOML 中配置的本机监听地址。示例 RDP 命令为 `mstsc /v:127.0.0.1:16388`。 [部署指南](doc/multipath-setup.md)
 
@@ -36,9 +36,7 @@ FRP Multipath 是基于 frp 的 TCP/UDP 多中继转发工具，最初为改善 
 
 多路认证以**目标名称**为单位。本例使用两台中继发布名为 `desktop` 的桌面。把示例域名替换为自己的中继地址，把示例中的 `REPLACE_DESKTOP_KEY` 替换成**同一个随机密钥**（32 字节随机数，写成 64 个小写十六进制字符）。每个目标使用自己的密钥，同一目标在所有中继上的密钥一致。发布包中的 `init` 可以生成三端的配套配置。
 
-v2.4.2 的 frps 可在 **Proxies → Multi-Relay** 管理本机目标，并在 **Relay connection** 查看 TCP/UDP 端口和复制 `[[relays]]`。在任一台点击 **Create credential** 并复制密钥，再分别登录其余中继，用 **Paste existing** 填写同一个目标名和密钥。发布端和访问端也填写这一组目标名和密钥。每台 frps 独立保存。 [Multi-Relay 管理配置](doc/multi-relay-management.md)
-
-v2.4.2 支持以下简化 TOML，原有 v2.4.0 和 v2.4.1 配置也可以直接读取。仍在运行旧端点的机器可从新版 frps 管理页选择 **Copy for 2.4.0–2.4.1**。
+在 frps 的 **Proxies → Multi-Relay** 管理本机目标。在 **Relay connection** 查看 TCP/UDP 端口，并点击 **Copy [[relays]]** 复制中继配置。在任一台点击 **Create credential** 并复制密钥，再分别登录其余中继，用 **Paste existing** 填写同一个目标名和密钥。发布端和访问端也填写这一组目标名和密钥。每台 frps 独立保存。 [Multi-Relay 管理配置](doc/multi-relay-management.md)
 
 ### 1. Windows 发布端 `frpc.toml`
 

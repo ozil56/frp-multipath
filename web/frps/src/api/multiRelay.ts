@@ -26,16 +26,15 @@ function normalizeRelayHost(value: string) {
   }
 }
 
-export function formatRelayTOML(value: string, ports?: RelayPorts, legacy = false) {
+export function formatRelayTOML(value: string, ports?: RelayPorts) {
   const host = normalizeRelayHost(value)
   if (!host || !ports) return ''
   const udp = JSON.stringify(host + ':' + ports.udp)
   const lines = ['[[relays]]']
-  if (!legacy && ports.tcp === ports.udp) {
+  if (ports.tcp === ports.udp) {
     lines.push('endpoint = ' + udp)
   } else {
-    if (legacy) lines.push('name = ' + udp)
-    lines.push((legacy ? 'address' : 'udpAddress') + ' = ' + udp)
+    lines.push('udpAddress = ' + udp)
     if (ports.tcp) lines.push('tcpAddress = ' + JSON.stringify(host + ':' + ports.tcp))
   }
   return lines.join('\n') + '\n'

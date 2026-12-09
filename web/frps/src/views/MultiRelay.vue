@@ -24,11 +24,8 @@
         readonly
       />
       <div class="relay-copy">
-        <el-button type="primary" :disabled="!relaySnippet" @click="copyRelay(false)">
-          {{ relayCopied === 'current' ? 'Copied' : 'Copy [[relays]]' }}
-        </el-button>
-        <el-button :disabled="!relaySnippet" @click="copyRelay(true)">
-          {{ relayCopied === 'legacy' ? 'Copied' : 'Copy for 2.4.0–2.4.1' }}
+        <el-button type="primary" :disabled="!relaySnippet" @click="copyRelay">
+          {{ relayCopied ? 'Copied' : 'Copy [[relays]]' }}
         </el-button>
       </div>
     </el-card>
@@ -153,18 +150,16 @@ import { formatRelayTOML, multiRelay, type RelayTarget, type RelayTargets } from
 
 const data = ref<RelayTargets>()
 const relayHost = ref(window.location.hostname)
-const relayCopied = ref<'current' | 'legacy' | ''>('')
-const previewLegacy = ref(false)
-const relaySnippet = computed(() => formatRelayTOML(relayHost.value, data.value?.ports, previewLegacy.value))
-watch([relayHost, () => data.value?.ports], () => { relayCopied.value = '' })
+const relayCopied = ref(false)
+const relaySnippet = computed(() => formatRelayTOML(relayHost.value, data.value?.ports))
+watch(relaySnippet, () => { relayCopied.value = false })
 
-async function copyRelay(legacy: boolean) {
-  const snippet = formatRelayTOML(relayHost.value, data.value?.ports, legacy)
+async function copyRelay() {
+  const snippet = relaySnippet.value
   if (!snippet) return
-  previewLegacy.value = legacy
   try {
     await navigator.clipboard.writeText(snippet)
-    relayCopied.value = legacy ? 'legacy' : 'current'
+    relayCopied.value = snippet === relaySnippet.value
   } catch {
     error.value = 'Clipboard unavailable. Select and copy the TOML snippet manually.'
   }
