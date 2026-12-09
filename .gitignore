@@ -41,5 +41,6 @@ private-profiles/
 /deployment.json
 /relay.json
 /rdp-race.toml
+/frpc-access.toml
 /frpc.toml
 /frpc-multipath.toml

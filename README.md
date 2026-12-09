@@ -1,6 +1,6 @@
 # FRP Multipath
 
-FRP Multipath 是基于 frp 的多中继转发工具，主要用于 Windows 远程桌面（RDP）。它在多条线路上重复发送数据，以额外带宽换取较少的交互卡顿。[下载 v2.4.0](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.0)
+FRP Multipath 是基于 frp 的 TCP/UDP 多中继转发工具，最初为改善 Windows 远程桌面（RDP）的体验而开发。它在多条线路上重复发送数据，以额外带宽换取较少的交互卡顿。[下载最新版](https://github.com/ozil56/frp-multipath/releases/latest)
 
 ## 为什么做这个项目
 
@@ -22,11 +22,11 @@ FRP Multipath 是基于 frp 的多中继转发工具，主要用于 Windows 远�
 
 ## 开始使用
 
-1. 下载并解压 [v2.4.0](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.0) 的 `FRP-RDP-2.4.0.zip`。Windows x64 包含访问端和发布端，中继支持 Linux x64 和 Windows x64。
+1. 下载并解压 [v2.4.1](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.1) 的 `FRP-Multipath-2.4.1.zip`。Windows x64 包含访问端和发布端，中继支持 Linux x64 和 Windows x64。
 2. 在各中继上运行增强版 `frps`，为增强协议配置独立的 TCP/UDP 端口。访问端和发布端各使用一个 TOML 文件写入多台中继。同一发布目标在两端和各中继使用同一把共享密钥。
-3. 在访问机打开 `rdp-race.exe`，从托盘查看路径，使用 RDP 客户端连接配置的本机监听地址，例如 `127.0.0.1:16388`。
+3. 在访问机打开 `windows-access/frpc-access.exe`，从托盘查看路径。将应用连到配置的本机监听地址。例如用 RDP 客户端连接 `127.0.0.1:16388`。
 
-完整步骤和示例见 [部署指南](doc/multipath-setup.md)。2.4.0 的访问端按需连接。打开本机 TCP 会话或收到首个 UDP 数据报时唤醒目标。TCP 会话打开期间保持连接，最后一个会话结束后约 30 秒释放。发布端保持在线等待访问端。
+完整步骤和示例见 [部署指南](doc/multipath-setup.md)。访问端按需连接。打开本机 TCP 会话或收到首个 UDP 数据报时唤醒目标。TCP 会话打开期间保持连接，最后一个会话结束后约 30 秒释放。发布端保持在线等待访问端。
 
 增强版 `frps` 可同时运行普通官方 FRP 服务。官方 `frpc` 继续使用原控制端口和配置。多路功能需要两端都使用增强程序，接入单独配置的增强端口。
 

@@ -1,0 +1,30 @@
+version = 1
+
+log.to = "log/frpc-access.log"
+
+[[relays]]
+name = "relay-1"
+address = "relay-1.example.net:6500"
+tcpAddress = "relay-1.example.net:6500"
+
+[[relays]]
+name = "relay-2"
+address = "relay-2.example.net:6500"
+tcpAddress = "relay-2.example.net:6500"
+
+[[relays]]
+name = "relay-3"
+address = "relay-3.example.net:6500"
+tcpAddress = "relay-3.example.net:6500"
+
+[[targets]]
+name = "desktop"
+role = "ingress"
+local = "127.0.0.1:16388"
+credential = "REPLACE_DESKTOP"
+
+[[targets]]
+name = "lab"
+role = "ingress"
+local = "127.0.0.1:16380"
+credential = "REPLACE_LAB"

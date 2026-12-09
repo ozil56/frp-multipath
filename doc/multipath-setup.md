@@ -1,10 +1,10 @@
-# FRP Multipath 2.4.0 部署指南
+# FRP Multipath 2.4.1 部署指南
 
-本例使用一个 Windows RDP 目标、两台或更多中继。先在目标机上启用 RDP，确认拥有该电脑的登录权限。访问本机的 RDP 入口使用 `127.0.0.1:16388`，发布机上的本地目标使用 `127.0.0.1:3389`，中继示例端口是 TCP/UDP `6500`。
+访问端通过本机端口转发 TCP 和 UDP。本例使用一个 Windows RDP 目标、两台或更多中继。先在目标机上启用 RDP，确认拥有该电脑的登录权限。访问本机的 RDP 入口使用 `127.0.0.1:16388`，发布机上的本地目标使用 `127.0.0.1:3389`，中继示例端口是 TCP/UDP `6500`。部署其他应用时，填写相应的访问入口和后端地址。
 
 ## 生成三端配置
 
-在 [v2.4.0](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.0) 下载 `FRP-RDP-2.4.0.zip` 并解压。将根目录的 `deployment.example.json` 复制为 `deployment.json`。用自己的中继地址替换 `relay-*.example.net`，在 `targets` 中删除不用的示例目标。用 PowerShell 从解压目录运行以下命令，输出目录应尚不存在。
+在 [v2.4.1](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.1) 下载 `FRP-Multipath-2.4.1.zip` 并解压。将根目录的 `deployment.example.json` 复制为 `deployment.json`。用自己的中继地址替换 `relay-*.example.net`，在 `targets` 中删除不用的示例目标。用 PowerShell 从解压目录运行以下命令，输出目录应尚不存在。
 
 ```powershell
 $p = Start-Process .\windows-frpc\frpc.exe -ArgumentList 'init -spec deployment.json -out private-profiles' -Wait -PassThru
@@ -22,8 +22,8 @@ Linux 中继的启动示例为 `./frps -c frps.toml --multipath-config relay.jso
 ## 启动两端
 
 - 在目标电脑放置 `windows-frpc\frpc.exe` 和对应 `publisher-*` 目录的 `frpc.toml`，双击程序。
-- 在访问电脑放置 `windows-rdp\rdp-race.exe` 和 `access\rdp-race.toml`，双击程序。打开托盘里的「FRP 多中继连接」，可在「连接设置」里维护多台中继。
-- 打开远程桌面 `mstsc /v:127.0.0.1:16388`，用目标电脑的 Windows 账号登录。查看托盘的逐路径状态。访问端没有本地会话时显示待命，使用对应端口后才连接中继。
+- 在访问电脑放置 `windows-access\frpc-access.exe` 和 `access\frpc-access.toml`，双击程序。打开托盘里的「FRP 多中继连接」，可在「连接设置」里维护多台中继。
+- 打开远程桌面 `mstsc /v:127.0.0.1:16388`，用目标电脑的 Windows 账号登录。发布包的 `examples\rdp` 有可选的远程桌面快捷方式。查看托盘的逐路径状态。访问端没有本地会话时显示待命，使用对应端口后才连接中继。
 
 程序读取同目录、同名的 TOML。两端 EXE 是同一个构建，角色由配置决定。并存时可以改名为 `frpc-multipath.exe` 和 `frpc-multipath.toml`。若需要显式指定配置，可使用 `.\frpc.exe run -c .\frpc.toml`，或先执行 `.\frpc.exe check -c .\frpc.toml` 检查（退出码 `0` 表示通过）。
 
@@ -37,4 +37,8 @@ New-Service -Name FRPMultipath -BinaryPathName $command -StartupType Automatic
 Start-Service FRPMultipath
 ```
 
-访问端使用 `rdp-race.exe` 和对应 TOML。程序以高权限服务账户运行时，只有管理员应能修改程序和配置。需要随用户登录显示托盘时，可在该用户的 `shell:startup` 中放一个指向同一程序、参数为 `tray` 的快捷方式。
+访问端使用 `frpc-access.exe` 和 `frpc-access.toml`。程序以高权限服务账户运行时，只有管理员应能修改程序和配置。需要随用户登录显示托盘时，可在该用户的 `shell:startup` 中放一个指向同一程序、参数为 `tray` 的快捷方式。
+
+## 从 2.4.0 升级访问端
+
+退出旧进程后，把原 `rdp-race.toml` 复制到新程序旁，命名为 `frpc-access.toml`。原配置内容和密钥可直接沿用。也可以用 `.\frpc-access.exe -c .\rdp-race.toml` 显式读取旧文件。使用系统服务或托盘自启的安装，在切换时更新原启动项的程序与配置路径。

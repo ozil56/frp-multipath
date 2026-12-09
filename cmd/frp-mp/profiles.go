@@ -114,7 +114,7 @@ func initProfiles(args []string) error {
 		}
 		return write(dir, name, b)
 	}
-	if err = writeEndpoint("access", "rdp-race.toml", ingress); err != nil {
+	if err = writeEndpoint("access", "frpc-access.toml", ingress); err != nil {
 		return err
 	}
 	var pairs []multipath.EndpointPair
