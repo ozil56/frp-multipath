@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -49,6 +50,8 @@ type endpointPanel struct {
 	targetTable                                           uintptr
 	status                                                panelSnapshot
 	statusErr                                             error
+	relayConfigInfo                                       os.FileInfo
+	namedRelays                                           map[string]struct{}
 	selectedTarget                                        string
 	fillingTargets                                        bool
 	cfg                                                   releaseConfig

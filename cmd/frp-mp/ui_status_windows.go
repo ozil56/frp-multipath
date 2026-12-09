@@ -132,7 +132,11 @@ func (p *endpointPanel) renderBranches(index int) {
 			if address == "" {
 				address = v.Relay
 			}
-			paths = append(paths, []string{address, transport, state})
+			label := address
+			if _, named := p.namedRelays[v.Relay]; named {
+				label = v.Relay
+			}
+			paths = append(paths, []string{label, transport, state})
 			if !v.Ready && !v.WaitingForPeer && t.Phase != "idle" {
 				reason := v.LastDialError.Reason
 				if reason == "" {
@@ -159,10 +163,34 @@ func (p *endpointPanel) renderBranches(index int) {
 	}
 }
 
+func (p *endpointPanel) refreshRelayNames() {
+	info, err := os.Stat(p.file)
+	if err != nil {
+		return
+	}
+	if previous := p.relayConfigInfo; previous != nil && os.SameFile(previous, info) &&
+		previous.Size() == info.Size() && previous.ModTime().Equal(info.ModTime()) {
+		return
+	}
+	cfg, _, err := readPanelConfig(p.file)
+	if err != nil {
+		return
+	}
+	names := make(map[string]struct{}, len(cfg.Relays))
+	for _, relay := range cfg.Relays {
+		if relay.Name != "" {
+			names[relay.Name] = struct{}{}
+		}
+	}
+	p.namedRelays = names
+	p.relayConfigInfo = info
+}
+
 func (p *endpointPanel) refreshStatus() {
 	if p.targetTable == 0 {
 		return
 	}
+	p.refreshRelayNames()
 	var snap panelSnapshot
 	ctx, cancel := context.WithTimeout(context.Background(), 160*time.Millisecond)
 	p.statusErr = readStatus(ctx, p.file, &snap)

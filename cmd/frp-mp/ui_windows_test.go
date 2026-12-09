@@ -74,14 +74,38 @@ func exercisePanel(p *endpointPanel, initial releaseConfig) error {
 	if columns, _, _ := win("SendMessageW").Call(header, 0x1200, 0, 0); columns != 3 {
 		return fmt.Errorf("live status panel has %d columns, expected 3", columns)
 	}
-	for i, expected := range []string{"198.51.100.5:6500", "198.51.100.6:6501"} {
+	relayCell := func(i int) string {
 		var buffer [80]uint16
 		row := item{sub: 0, text: &buffer[0], max: int32(len(buffer))}
 		win("SendMessageW").Call(p.table, 0x1073, uintptr(i), uintptr(unsafe.Pointer(&row)))
-		if got := windows.UTF16ToString(buffer[:]); got != expected {
+		return windows.UTF16ToString(buffer[:])
+	}
+	for i, expected := range []string{"198.51.100.5:6500", "198.51.100.6:6501"} {
+		if got := relayCell(i); got != expected {
 			return fmt.Errorf("relay row %d shows %q, expected %q", i, got, expected)
 		}
 	}
+	configPath := p.file
+	p.file = filepath.Join(filepath.Dir(configPath), "frpc-access.toml")
+	for _, fixture := range []struct {
+		toml string
+		want [2]string
+	}{
+		{"[[relays]]\nname = \"第一台\"\nendpoint = \"one.test:6500\"\n", [2]string{"第一台", "第一台"}},
+		{"[[relays]]\nendpoint = \"one.test:6500\"\n", [2]string{"198.51.100.5:6500", "198.51.100.6:6501"}},
+	} {
+		if err := os.WriteFile(p.file, []byte(fixture.toml), 0600); err != nil {
+			return err
+		}
+		p.refreshRelayNames()
+		p.renderBranches(0)
+		for i, expected := range fixture.want {
+			if got := relayCell(i); got != expected {
+				return fmt.Errorf("relay row %d shows %q, expected %q", i, got, expected)
+			}
+		}
+	}
+	p.file = configPath
 	if targets, _, _ := win("SendMessageW").Call(p.targetTable, 0x1004, 0, 0); targets != 2 {
 		return fmt.Errorf("expected two selectable forwarding targets, got %d", targets)
 	}
@@ -91,10 +115,7 @@ func exercisePanel(p *endpointPanel, initial releaseConfig) error {
 	win("SendMessageW").Call(p.targetTable, 0x102b, 1, uintptr(unsafe.Pointer(&second)))
 	checkOffice := func() error {
 		count, _, _ := win("SendMessageW").Call(p.table, 0x1004, 0, 0)
-		var buffer [80]uint16
-		row := item{text: &buffer[0], max: int32(len(buffer))}
-		win("SendMessageW").Call(p.table, 0x1073, 0, uintptr(unsafe.Pointer(&row)))
-		if count != 1 || windows.UTF16ToString(buffer[:]) != "203.0.113.7:6502" ||
+		if count != 1 || relayCell(0) != "203.0.113.7:6502" ||
 			!strings.Contains(textOf(p.headline), "办公室") || strings.Contains(textOf(p.details), "test offline") {
 			return fmt.Errorf("office selection did not filter paths and diagnostics: %d %s", count, textOf(p.headline))
 		}
