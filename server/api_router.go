@@ -40,6 +40,7 @@ func (svr *Service) registerRouteHandlers(helper *httppkg.RouterRegisterHelper) 
 	if svr.multiRelay != nil {
 		subRouter.Handle("/api/multi-relay", svr.multiRelay).Methods(http.MethodGet, http.MethodPost)
 		subRouter.Handle("/api/multi-relay/import", svr.multiRelay).Methods(http.MethodPost)
+		subRouter.Handle("/api/multi-relay/targets/{name}", svr.multiRelay).Methods(http.MethodPatch, http.MethodDelete)
 	}
 
 	// apis

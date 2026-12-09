@@ -1,6 +1,8 @@
 package multipath
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
@@ -21,11 +23,54 @@ import (
 )
 
 const maxManagedTargets = 128
+const maxManagementStateSize = 65536
 const managementAPI = "/api/multi-relay"
 
 type relaySnapshot struct {
 	quicTLS, tcpTLS       *tls.Config
 	partners, credentials map[string]string
+	leases                map[string]*targetLease
+}
+
+type targetLease struct {
+	context.Context
+	cancel context.CancelFunc
+}
+
+type relayRole struct {
+	slot  string
+	lease *targetLease
+}
+
+func (s *relaySnapshot) role(slot string) relayRole {
+	return relayRole{slot: slot, lease: s.leases[slot]}
+}
+
+// Use a new pairing generation when a target name or key changes. Old paths
+// cannot pair with new paths, even while their sockets are being closed.
+func (s *relaySnapshot) retainLeases(previous *relaySnapshot) {
+	s.leases = make(map[string]*targetLease, 2*len(s.credentials))
+	for name, credential := range s.credentials {
+		ingress := credentialSlot(name, "ingress")
+		lease := previous.leases[ingress]
+		if lease == nil || previous.credentials[name] != credential {
+			ctx, cancel := context.WithCancel(context.Background())
+			lease = &targetLease{Context: ctx, cancel: cancel}
+		}
+		s.leases[ingress] = lease
+		s.leases[credentialSlot(name, "backend")] = lease
+	}
+}
+
+func (r relayRole) onRevoke(closePath func()) func() bool {
+	if r.lease == nil {
+		return func() bool { return false }
+	}
+	return context.AfterFunc(r.lease.Context, closePath)
+}
+
+func (r relayRole) revoked() bool {
+	return r.lease != nil && r.lease.Err() != nil
 }
 
 type ManagementConfig struct {
@@ -37,16 +82,24 @@ type managedTarget struct {
 	Credential string `json:"credential"`
 }
 
+type managementState struct {
+	Targets             []managedTarget `json:"targets"`
+	DisabledFileTargets []string        `json:"disabledFileTargets,omitempty"`
+}
+
 type relayManagement struct {
 	base   ServerConfig
 	active atomic.Pointer[relaySnapshot]
 	mu     sync.Mutex
-	rows   []managedTarget
+	state  managementState
 }
 
 var (
-	errTargetExists = errors.New("target already exists in the relay configuration")
-	errTargetLimit  = errors.New("managed target limit reached")
+	errTargetExists    = errors.New("target already exists on this relay")
+	errTargetMissing   = errors.New("target not found on this relay")
+	errFileIdentity    = errors.New("certificate identity targets are managed in the configuration file")
+	errCredentialInUse = errors.New("another target on this relay already uses that credential")
+	errTargetLimit     = errors.New("managed target limit reached")
 )
 
 func validateManagement(cfg *ManagementConfig) error {
@@ -67,37 +120,62 @@ func openManagement(base ServerConfig, tc *tls.Config) (*relayManagement, error)
 	m := &relayManagement{base: base}
 	file := base.Management.StateFile
 	info, err := os.Lstat(file)
-	if os.IsNotExist(err) {
-		m.active.Store(makeRelaySnapshot(tc, base.partners, base.credentials))
-		return m, nil
-	}
-	if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) || info.Size() > 65536 {
-		return nil, errors.New("invalid multi-relay management state file")
-	}
-	data, err := os.ReadFile(file)
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	// Older state includes a synchronization flag. Every saved target was already local.
-	if err := json.Unmarshal(data, &m.rows); err != nil {
-		return nil, errors.New("invalid multi-relay management state")
+	if info != nil {
+		if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0) || info.Size() > maxManagementStateSize {
+			return nil, errors.New("invalid multi-relay management state file")
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		// Previous releases stored a plain list. Older rows may also include
+		// a synchronization flag that has no effect on this relay.
+		if bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+			err = json.Unmarshal(data, &m.state.Targets)
+		} else {
+			err = decodeOne(bytes.NewReader(data), &m.state)
+		}
+		if err != nil {
+			return nil, errors.New("invalid multi-relay management state")
+		}
 	}
-	snapshot, err := m.snapshot(m.rows)
-	if err != nil {
-		return nil, err
+	snapshot := makeRelaySnapshot(tc, base.partners, base.credentials)
+	if info != nil {
+		snapshot, err = m.snapshot(m.state)
+		if err != nil {
+			return nil, err
+		}
 	}
+	snapshot.retainLeases(&relaySnapshot{})
 	m.active.Store(snapshot)
 	return m, nil
 }
 
-func (m *relayManagement) snapshot(rows []managedTarget) (*relaySnapshot, error) {
-	if len(rows) > maxManagedTargets {
-		return nil, errTargetLimit
+func (m *relayManagement) snapshot(state managementState) (*relaySnapshot, error) {
+	// File-backed targets are filtered before merging dashboard changes. The
+	// configuration file may be a systemd credential and is never rewritten.
+	disabled := make(map[string]bool, len(state.DisabledFileTargets))
+	for _, name := range state.DisabledFileTargets {
+		if !targetName.MatchString(name) || disabled[name] {
+			return nil, errors.New("invalid disabled file target")
+		}
+		disabled[name] = true
 	}
 	cfg := m.base
-	cfg.Pairs = slices.Clone(cfg.Pairs)
-	for _, row := range rows {
-		if _, err := strongCredential(row.Credential); err != nil {
+	cfg.Pairs = make([]EndpointPair, 0, len(m.base.Pairs)+len(state.Targets))
+	for _, pair := range m.base.Pairs {
+		if pair.Credential == "" || !disabled[pair.Name] {
+			cfg.Pairs = append(cfg.Pairs, pair)
+		}
+	}
+	if len(cfg.Pairs)+len(state.Targets) > len(m.base.Pairs)+maxManagedTargets {
+		return nil, errTargetLimit
+	}
+	for _, row := range state.Targets {
+		if err := ValidateCredential(row.Name, row.Credential); err != nil {
 			return nil, err
 		}
 		cfg.Pairs = append(cfg.Pairs, EndpointPair{Name: row.Name, Credential: row.Credential})
@@ -109,10 +187,17 @@ func (m *relayManagement) snapshot(rows []managedTarget) (*relaySnapshot, error)
 	return makeRelaySnapshot(tc, prepared.partners, prepared.credentials), nil
 }
 
-func (m *relayManagement) commit(rows []managedTarget) error {
-	snapshot, err := m.snapshot(rows)
+func (m *relayManagement) commit(state managementState) error {
+	snapshot, err := m.snapshot(state)
 	if err != nil {
 		return err
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxManagementStateSize {
+		return errTargetLimit
 	}
 	file := m.base.Management.StateFile
 	temporary, err := os.CreateTemp(filepath.Dir(file), ".multi-relay-*")
@@ -120,41 +205,69 @@ func (m *relayManagement) commit(rows []managedTarget) error {
 		return err
 	}
 	defer os.Remove(temporary.Name())
-	writeErr := json.NewEncoder(temporary).Encode(rows)
+	_, writeErr := temporary.Write(data)
 	if err := errors.Join(writeErr, temporary.Sync(), temporary.Close()); err != nil {
 		return err
 	}
 	if err := os.Rename(temporary.Name(), file); err != nil {
 		return err
 	}
-	m.rows = rows
+	previous := m.active.Load()
+	snapshot.retainLeases(previous)
+	m.state = state
 	m.active.Store(snapshot)
+	for name := range previous.credentials {
+		slot := credentialSlot(name, "ingress")
+		if lease := previous.leases[slot]; lease != snapshot.leases[slot] {
+			lease.cancel()
+		}
+	}
 	return nil
 }
 
-func (m *relayManagement) find(name string) int {
-	return slices.IndexFunc(m.rows, func(row managedTarget) bool { return row.Name == name })
+func (m *relayManagement) fileTarget(name string) (EndpointPair, bool) {
+	for _, pair := range m.base.Pairs {
+		if pair.Name == name && (pair.Credential == "" || !slices.Contains(m.state.DisabledFileTargets, name)) {
+			return pair, true
+		}
+	}
+	return EndpointPair{}, false
 }
 
-func (m *relayManagement) isStatic(name string) bool {
-	return slices.ContainsFunc(m.base.Pairs, func(pair EndpointPair) bool { return pair.Name == name })
+func (m *relayManagement) newTargetConflict(name, credential, previousName string) error {
+	if name != previousName {
+		_, inFile := m.fileTarget(name)
+		if inFile || m.active.Load().credentials[name] != "" {
+			return errTargetExists
+		}
+	}
+	for other, secret := range m.active.Load().credentials {
+		if other != previousName && subtle.ConstantTimeCompare([]byte(secret), []byte(credential)) == 1 {
+			return errCredentialInUse
+		}
+	}
+	return nil
 }
 
 func (m *relayManagement) create(name string) (managedTarget, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.isStatic(name) {
+	if _, inFile := m.fileTarget(name); inFile {
 		return managedTarget{}, errTargetExists
 	}
-	if i := m.find(name); i >= 0 {
-		return m.rows[i], nil
+	for _, row := range m.state.Targets {
+		if row.Name == name {
+			return row, nil
+		}
 	}
 	var secret [32]byte
 	if _, err := rand.Read(secret[:]); err != nil {
 		return managedTarget{}, err
 	}
 	row := managedTarget{Name: name, Credential: hex.EncodeToString(secret[:])}
-	if err := m.commit(append(slices.Clone(m.rows), row)); err != nil {
+	state := m.state
+	state.Targets = append(slices.Clone(state.Targets), row)
+	if err := m.commit(state); err != nil {
 		return managedTarget{}, err
 	}
 	return row, nil
@@ -163,30 +276,69 @@ func (m *relayManagement) create(name string) (managedTarget, error) {
 func (m *relayManagement) accept(row managedTarget) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if old, exists := m.active.Load().credentials[row.Name]; exists {
-		if subtle.ConstantTimeCompare([]byte(old), []byte(row.Credential)) == 1 {
+	if old := m.active.Load().credentials[row.Name]; old != "" &&
+		subtle.ConstantTimeCompare([]byte(old), []byte(row.Credential)) == 1 {
+		return nil
+	}
+	if err := m.newTargetConflict(row.Name, row.Credential, ""); err != nil {
+		return err
+	}
+	state := m.state
+	state.Targets = append(slices.Clone(state.Targets), row)
+	return m.commit(state)
+}
+
+// A nil replacement deletes the target. An empty replacement credential
+// retains the current one. Each edit is a single on-disk transaction.
+func (m *relayManagement) change(name string, replacement *managedTarget) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old := m.active.Load().credentials[name]
+	_, inFile := m.fileTarget(name)
+	if old == "" {
+		if inFile {
+			return errFileIdentity
+		}
+		return errTargetMissing
+	}
+	if replacement != nil {
+		if replacement.Credential == "" {
+			replacement.Credential = old
+		}
+		if replacement.Name == name && replacement.Credential == old {
 			return nil
 		}
-		return errTargetExists
+		if err := m.newTargetConflict(replacement.Name, replacement.Credential, name); err != nil {
+			return err
+		}
 	}
-	return m.commit(append(slices.Clone(m.rows), row))
+	state := m.state
+	if inFile {
+		state.DisabledFileTargets = append(slices.Clone(state.DisabledFileTargets), name)
+	}
+	state.Targets = slices.DeleteFunc(slices.Clone(state.Targets), func(row managedTarget) bool { return row.Name == name })
+	if replacement != nil {
+		state.Targets = append(state.Targets, *replacement)
+	}
+	return m.commit(state)
 }
 
 func (m *relayManagement) view() any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	type targetView struct {
-		Name  string `json:"name"`
-		State string `json:"state"`
+		Name     string `json:"name"`
+		Source   string `json:"source"`
+		Editable bool   `json:"editable"`
 	}
-	rows := make([]targetView, 0, len(m.rows)+len(m.base.Pairs))
+	rows := make([]targetView, 0, len(m.state.Targets)+len(m.base.Pairs))
 	for _, pair := range m.base.Pairs {
-		if pair.Name != "" {
-			rows = append(rows, targetView{pair.Name, "configured"})
+		if pair.Name != "" && (pair.Credential == "" || !slices.Contains(m.state.DisabledFileTargets, pair.Name)) {
+			rows = append(rows, targetView{pair.Name, "file", pair.Credential != ""})
 		}
 	}
-	for _, row := range m.rows {
-		rows = append(rows, targetView{row.Name, "ready"})
+	for _, row := range m.state.Targets {
+		rows = append(rows, targetView{row.Name, "dashboard", true})
 	}
 	return struct {
 		Targets []targetView `json:"targets"`
@@ -225,7 +377,7 @@ func (m *relayManagement) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if r.Method != http.MethodPost || media != "application/json" {
+	if media != "application/json" {
 		http.Error(w, "JSON request required", http.StatusBadRequest)
 		return
 	}
@@ -233,7 +385,7 @@ func (m *relayManagement) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer limited.Close()
 	var err error
 	switch {
-	case r.URL.Path == managementAPI:
+	case r.Method == http.MethodPost && r.URL.Path == managementAPI:
 		var input struct {
 			Name string `json:"name"`
 		}
@@ -247,28 +399,58 @@ func (m *relayManagement) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeManagementJSON(w, result)
 			return
 		}
-	case r.URL.Path == managementAPI+"/import":
+	case r.Method == http.MethodPost && r.URL.Path == managementAPI+"/import":
 		var row managedTarget
-		if decodeOne(limited, &row) != nil || !targetName.MatchString(row.Name) {
-			http.Error(w, "Invalid target", http.StatusBadRequest)
-			return
-		}
-		if _, err := strongCredential(row.Credential); err != nil {
-			http.Error(w, "Invalid credential", http.StatusBadRequest)
+		if !readTarget(w, limited, &row, false) {
 			return
 		}
 		err = m.accept(row)
-		if err == nil {
-			w.WriteHeader(http.StatusNoContent)
+	case strings.HasPrefix(r.URL.Path, managementAPI+"/targets/"):
+		name := strings.TrimPrefix(r.URL.Path, managementAPI+"/targets/")
+		if !targetName.MatchString(name) {
+			http.Error(w, "Invalid target", http.StatusBadRequest)
+			return
+		}
+		switch r.Method {
+		case http.MethodPatch:
+			var row managedTarget
+			if !readTarget(w, limited, &row, true) {
+				return
+			}
+			err = m.change(name, &row)
+		case http.MethodDelete:
+			err = m.change(name, nil)
+		default:
+			w.Header().Set("Allow", "PATCH, DELETE")
+			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 	default:
-		http.Error(w, "Operation unavailable on this relay", http.StatusForbidden)
+		http.NotFound(w, r)
 		return
 	}
-	if errors.Is(err, errTargetExists) || errors.Is(err, errTargetLimit) {
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, errTargetMissing):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, errTargetExists), errors.Is(err, errTargetLimit), errors.Is(err, errCredentialInUse), errors.Is(err, errFileIdentity):
 		http.Error(w, err.Error(), http.StatusConflict)
-	} else {
+	default:
 		http.Error(w, "Could not save target", http.StatusInternalServerError)
 	}
+}
+
+func readTarget(w http.ResponseWriter, r io.Reader, row *managedTarget, keepCredential bool) bool {
+	if decodeOne(r, row) != nil || !targetName.MatchString(row.Name) {
+		http.Error(w, "Use 1–64 letters, digits, underscores or hyphens for the target name", http.StatusBadRequest)
+		return false
+	}
+	if !keepCredential || row.Credential != "" {
+		if _, err := strongCredential(row.Credential); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return false
+		}
+	}
+	return true
 }

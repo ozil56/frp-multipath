@@ -1,5 +1,11 @@
+export interface RelayTarget {
+  name: string
+  source: 'file' | 'dashboard'
+  editable: boolean
+}
+
 export interface RelayTargets {
-  targets: { name: string; state: 'configured' | 'ready' }[]
+  targets: RelayTarget[]
 }
 
 interface Credential {
@@ -20,9 +26,13 @@ async function request(path: string, options?: RequestInit) {
 
 const endpoint = '/api/multi-relay'
 
-function post(path: string, body: { name: string; credential?: string }) {
+function targetPath(name: string) {
+  return endpoint + '/targets/' + encodeURIComponent(name)
+}
+
+function change(path: string, method: string, body?: { name: string; credential?: string }) {
   return request(path, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
@@ -30,8 +40,14 @@ function post(path: string, body: { name: string; credential?: string }) {
 
 export const multiRelay = {
   list: async (): Promise<RelayTargets> => (await request(endpoint)).json(),
-  create: async (name: string): Promise<Credential> => (await post(endpoint, { name })).json(),
+  create: async (name: string): Promise<Credential> => (await change(endpoint, 'POST', { name })).json(),
   addExisting: async (name: string, credential: string) => {
-    await post(endpoint + '/import', { name, credential })
+    await change(endpoint + '/import', 'POST', { name, credential })
+  },
+  edit: async (originalName: string, name: string, credential: string) => {
+    await change(targetPath(originalName), 'PATCH', { name, credential })
+  },
+  remove: async (name: string) => {
+    await change(targetPath(name), 'DELETE')
   },
 }

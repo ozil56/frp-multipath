@@ -29,7 +29,11 @@ func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 	}
 	firstRelay, first, config := start(&ManagementConfig{StateFile: filepath.Join(t.TempDir(), "state.json")})
 	firstRelay.Name = "first"
-	secondRelay, second, _ := start(&ManagementConfig{StateFile: filepath.Join(t.TempDir(), "state.json")})
+	previousKey := strings.Repeat("ef12", 16)
+	previousPath := filepath.Join(t.TempDir(), "state.json")
+	previousState := `[{"name":"saved-before-upgrade","credential":"` + previousKey + `","synced":false}]`
+	requireOK(t, os.WriteFile(previousPath, []byte(previousState), 0o600))
+	secondRelay, second, secondConfig := start(&ManagementConfig{StateFile: previousPath})
 	secondRelay.Name = "second"
 	relays := []Relay{firstRelay, secondRelay}
 	endpoint := func(name, role, key string) (*Client, chan inbound) {
@@ -47,17 +51,17 @@ func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 	until(t, func() bool { return len(oldBack.Ready()) == 4 && len(oldFront.Ready()) == 4 })
 	checkDelivery(t, oldFront, oldReceive, 4, false)
 
-	post := func(listener *RelayListener, suffix string, value any) *httptest.ResponseRecorder {
+	send := func(listener *RelayListener, method, suffix string, value any) *httptest.ResponseRecorder {
 		t.Helper()
 		body, err := json.Marshal(value)
 		requireOK(t, err)
-		r := httptest.NewRequest(http.MethodPost, managementAPI+suffix, strings.NewReader(string(body)))
+		r := httptest.NewRequest(method, managementAPI+suffix, strings.NewReader(string(body)))
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		listener.Dashboard().ServeHTTP(w, r)
 		return w
 	}
-	w := post(first, "", map[string]string{"name": "new-pc"})
+	w := send(first, http.MethodPost, "", map[string]string{"name": "new-pc"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("create returned HTTP %d", w.Code)
 	}
@@ -67,12 +71,12 @@ func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 		t.Fatal("creation changed another relay")
 	}
 	for range 2 {
-		if w := post(second, "/import", issued); w.Code != http.StatusNoContent {
+		if w := send(second, http.MethodPost, "/import", issued); w.Code != http.StatusNoContent {
 			t.Fatalf("paste returned HTTP %d", w.Code)
 		}
 	}
 	wrong := managedTarget{Name: issued.Name, Credential: strings.Repeat("cd34", 16)}
-	if w := post(second, "/import", wrong); w.Code != http.StatusConflict {
+	if w := send(second, http.MethodPost, "/import", wrong); w.Code != http.StatusConflict {
 		t.Fatalf("different key returned HTTP %d", w.Code)
 	}
 	listed := httptest.NewRecorder()
@@ -90,11 +94,59 @@ func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 			t.Fatal("creating a target reconnected an existing session")
 		}
 	}
-	base, tc, err := relayConfig(config)
-	requireOK(t, err)
-	reloaded, err := openManagement(base, tc)
-	requireOK(t, err)
-	if reloaded.active.Load().credentials[issued.Name] != issued.Credential {
-		t.Fatal("credential was lost on reload")
+	edit := func(listener *RelayListener, name string, replacement managedTarget, status int) {
+		t.Helper()
+		w := send(listener, http.MethodPatch, "/targets/"+name, replacement)
+		if w.Code != status {
+			t.Fatalf("edit %q returned HTTP %d, want %d", name, w.Code, status)
+		}
+	}
+	remove := func(listener *RelayListener, name string, status int) {
+		t.Helper()
+		w := send(listener, http.MethodDelete, "/targets/"+name, nil)
+		if w.Code != status {
+			t.Fatalf("delete %q returned HTTP %d, want %d", name, w.Code, status)
+		}
+	}
+	if got := second.admin.active.Load().credentials["saved-before-upgrade"]; got != previousKey {
+		t.Fatal("pre-upgrade dashboard target was lost")
+	}
+	edit(second, issued.Name, managedTarget{Name: static.Name}, http.StatusConflict)
+	edit(second, issued.Name, managedTarget{Name: issued.Name, Credential: static.Credential}, http.StatusConflict)
+	edit(second, issued.Name, wrong, http.StatusNoContent)
+	until(t, func() bool { return len(newBack.Ready()) == 2 && len(newFront.Ready()) == 2 })
+	checkDelivery(t, newFront, newReceive, 2, true)
+	checkDelivery(t, oldFront, oldReceive, 4, false)
+
+	edit(first, static.Name, managedTarget{Name: "renamed"}, http.StatusNoContent)
+	until(t, func() bool { return len(oldBack.Ready()) == 2 && len(oldFront.Ready()) == 2 })
+	renamedBack, renamedReceive := endpoint("renamed", "backend", static.Credential)
+	renamedFront, _ := endpoint("renamed", "ingress", static.Credential)
+	until(t, func() bool { return len(renamedBack.Ready()) == 2 && len(renamedFront.Ready()) == 2 })
+	checkDelivery(t, renamedFront, renamedReceive, 2, false)
+	remove(first, "renamed", http.StatusNoContent)
+	until(t, func() bool { return len(renamedBack.Ready()) == 0 && len(renamedFront.Ready()) == 0 })
+	remove(first, "renamed", http.StatusNotFound)
+	remove(second, static.Name, http.StatusNoContent)
+	until(t, func() bool { return len(oldBack.Ready()) == 0 && len(oldFront.Ready()) == 0 })
+
+	for _, file := range []string{config, secondConfig} {
+		base, tc, err := relayConfig(file)
+		requireOK(t, err)
+		if base.credentials[static.Name] != static.Credential {
+			t.Fatal("dashboard changed the original configuration file")
+		}
+		reloaded, err := openManagement(base, tc)
+		requireOK(t, err)
+		keys := reloaded.active.Load().credentials
+		if keys[static.Name] != "" || keys["renamed"] != "" {
+			t.Fatal("deleted file or dashboard target reappeared on reload")
+		}
+		if file == config && keys[issued.Name] != issued.Credential {
+			t.Fatal("another relay's edit changed the credential on this relay")
+		}
+		if file == secondConfig && (keys[issued.Name] != wrong.Credential || keys["saved-before-upgrade"] != previousKey) {
+			t.Fatal("updated and migrated keys did not survive reload")
+		}
 	}
 }

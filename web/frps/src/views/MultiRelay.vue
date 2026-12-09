@@ -41,21 +41,74 @@
       <template #header><h2>Targets</h2></template>
       <el-table :data="data.targets" empty-text="No targets">
         <el-table-column prop="name" label="Target" />
-        <el-table-column label="Status" width="150">
+        <el-table-column label="Source" min-width="115">
           <template #default="{ row }">
-            <el-tag :type="row.state === 'ready' ? 'success' : 'info'">
-              {{ row.state === 'ready' ? 'Ready' : 'Configured' }}
-            </el-tag>
+            {{ row.source === 'file' ? 'Config file' : 'Dashboard' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="Actions" width="138">
+          <template #default="{ row }">
+            <template v-if="row.editable">
+              <el-button link type="primary" :disabled="busy" @click="openAction('edit', row)">Edit</el-button>
+              <el-button link type="danger" :disabled="busy" @click="openAction('delete', row)">Delete</el-button>
+            </template>
+            <span v-else>File only</span>
           </template>
         </el-table-column>
       </el-table>
     </el-card>
+    <el-dialog
+      v-model="showAction"
+      :title="action === 'edit' ? 'Edit target' : 'Delete target'"
+      width="min(480px, calc(100% - 32px))"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!busy"
+      :show-close="!busy"
+      @closed="closeAction"
+    >
+      <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon />
+      <form id="multi-relay-action" v-if="selected" @submit.prevent="applyAction">
+        <template v-if="action === 'edit'">
+          <div class="edit-field">
+            <label for="multi-relay-edit-name">Target name</label>
+            <el-input id="multi-relay-edit-name" v-model="editedName" :disabled="busy" maxlength="64" />
+          </div>
+          <div class="edit-field">
+            <label for="multi-relay-edit-key">New credential</label>
+            <el-input
+              id="multi-relay-edit-key"
+              v-model="editedKey"
+              type="password"
+              autocomplete="off"
+              show-password
+              :disabled="busy"
+              placeholder="Leave blank to keep the current credential"
+            />
+          </div>
+          <p>Changing the name or credential disconnects this target on this relay. Update both client configurations and any other relays you use.</p>
+        </template>
+        <p v-else>Delete <strong>{{ selected.name }}</strong> from this relay? Its connections on this relay will close.</p>
+        <p v-if="selected.source === 'file'">This change is saved on this relay and overrides the original entry in relay.json.</p>
+      </form>
+      <template #footer>
+        <el-button :disabled="busy" @click="showAction = false">Cancel</el-button>
+        <el-button
+          :type="action === 'delete' ? 'danger' : 'primary'"
+          native-type="submit"
+          form="multi-relay-action"
+          :loading="busy"
+          :disabled="action === 'edit' && !canEdit"
+        >
+          {{ action === 'delete' ? 'Delete target' : 'Save changes' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { multiRelay, type RelayTargets } from '../api/multiRelay'
+import { multiRelay, type RelayTarget, type RelayTargets } from '../api/multiRelay'
 
 const data = ref<RelayTargets>()
 const name = ref('')
@@ -67,9 +120,21 @@ const loading = ref(false)
 const busy = ref(false)
 const copied = ref(false)
 const error = ref('')
+const action = ref<'edit' | 'delete'>('edit')
+const showAction = ref(false)
+const selected = ref<RelayTarget>()
+const editedName = ref('')
+const editedKey = ref('')
+const actionError = ref('')
+const targetPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+const keyPattern = /^[0-9a-f]{64}$/
+const canEdit = computed(() =>
+  targetPattern.test(editedName.value.trim()) &&
+  (editedKey.value.trim() === '' || keyPattern.test(editedKey.value.trim())),
+)
 const canSave = computed(() =>
-  /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name.value.trim()) &&
-  (mode.value === 'create' || /^[0-9a-f]{64}$/.test(pasted.value.trim())),
+  targetPattern.test(name.value.trim()) &&
+  (mode.value === 'create' || keyPattern.test(pasted.value.trim())),
 )
 
 async function refresh() {
@@ -116,6 +181,43 @@ async function saveCredential() {
   }
 }
 
+function openAction(kind: 'edit' | 'delete', target: RelayTarget) {
+  closeAction()
+  action.value = kind
+  selected.value = target
+  editedName.value = target.name
+  showAction.value = true
+}
+
+function closeAction() {
+  selected.value = undefined
+  editedName.value = ''
+  editedKey.value = ''
+  actionError.value = ''
+}
+
+async function applyAction() {
+  const target = selected.value
+  if (!target || busy.value || (action.value === 'edit' && !canEdit.value)) return
+  busy.value = true
+  actionError.value = ''
+  try {
+    if (action.value === 'edit') {
+      await multiRelay.edit(target.name, editedName.value.trim(), editedKey.value.trim())
+    } else {
+      await multiRelay.remove(target.name)
+    }
+    if (created.value?.name === target.name || saved.value === target.name) clearResult()
+    editedKey.value = ''
+    showAction.value = false
+    await refresh()
+  } catch (e) {
+    actionError.value = e instanceof Error ? e.message : 'Could not update the target'
+  } finally {
+    busy.value = false
+  }
+}
+
 async function copy() {
   if (!created.value) return
   try {
@@ -153,6 +255,7 @@ h1, h2 { margin: 0; }
 h2 { font-size: 16px; }
 label { display: block; margin-bottom: 6px; }
 .name-field { flex: 1; }
+.edit-field { margin-top: 12px; }
 .credential-result { margin-top: 16px; }
 .credential-result p { color: var(--el-text-color-secondary); margin-bottom: 0; }
 @media (max-width: 600px) {

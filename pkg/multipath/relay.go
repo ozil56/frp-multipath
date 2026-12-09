@@ -247,7 +247,7 @@ type relayPeer struct {
 
 type pairRegistry struct {
 	mu      sync.Mutex
-	waiting map[string]*relayPeer
+	waiting map[relayRole]*relayPeer
 	current func() *relaySnapshot
 }
 
@@ -306,7 +306,7 @@ func Listen(ctx context.Context, path string) (*RelayListener, error) {
 			return nil, err
 		}
 	}
-	registry := &pairRegistry{waiting: make(map[string]*relayPeer), current: current}
+	registry := &pairRegistry{waiting: make(map[relayRole]*relayPeer), current: current}
 	go func() {
 		defer cancel()
 		defer listener.Close()
@@ -336,19 +336,22 @@ func (r *pairRegistry) register(runCtx context.Context, conn *quic.Conn) {
 	}
 	stream.SetReadDeadline(time.Now().Add(5 * time.Second))
 	snapshot := r.current()
-	role, err := authenticatePath(stream, conn.ConnectionState().TLS, snapshot.credentials)
-	if err != nil || snapshot.partners[role] == "" {
+	slot, err := authenticatePath(stream, conn.ConnectionState().TLS, snapshot.credentials)
+	if err != nil || snapshot.partners[slot] == "" {
 		return
 	}
 	stream.SetReadDeadline(time.Time{})
 	me := &relayPeer{conn, stream}
+	role := snapshot.role(slot)
+	onRevoke := role.onRevoke(func() { conn.CloseWithError(0, "target changed") })
+	defer onRevoke()
 	r.mu.Lock()
-	if r.waiting[role] != nil {
+	if role.revoked() || r.waiting[role] != nil {
 		r.mu.Unlock()
 		return
 	}
 	r.waiting[role] = me
-	opposite := snapshot.partners[role]
+	opposite := snapshot.role(snapshot.partners[slot])
 	other := r.waiting[opposite]
 	r.mu.Unlock()
 	// Only the second arrival observes a complete pair. An existing role remains

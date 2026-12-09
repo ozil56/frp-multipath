@@ -20,7 +20,7 @@ const tcpDatagramBit uint32 = 1 << 31
 var tcpKeepalive = net.KeepAliveConfig{Enable: true, Idle: 12 * time.Second, Interval: 3 * time.Second, Count: 3}
 
 type tcpPeer struct {
-	identity  string
+	identity  relayRole
 	conn      *tls.Conn
 	done      chan struct{}
 	closeOnce sync.Once
@@ -45,7 +45,7 @@ func (p *tcpPeer) abort() {
 
 type tcpRegistry struct {
 	mu    sync.Mutex
-	roles map[string]*tcpPeer
+	roles map[relayRole]*tcpPeer
 }
 
 func makeRelaySnapshot(base *tls.Config, partners, credentials map[string]string) *relaySnapshot {
@@ -72,7 +72,7 @@ func startTCPRelayWithState(ctx context.Context, addr string, current func() *re
 	if err != nil {
 		return nil, err
 	}
-	reg := &tcpRegistry{roles: make(map[string]*tcpPeer)}
+	reg := &tcpRegistry{roles: make(map[relayRole]*tcpPeer)}
 	go func() {
 		stop := context.AfterFunc(ctx, func() { l.Close() })
 		defer stop()
@@ -119,15 +119,22 @@ func (r *tcpRegistry) serve(ctx context.Context, c *tls.Conn, snapshot *relaySna
 	if state.NegotiatedProtocol != tcpALPN && state.NegotiatedProtocol != keyTCPALPN {
 		return
 	}
-	role, err := authenticatePath(c, state, snapshot.credentials)
-	if err != nil || snapshot.partners[role] == "" {
+	slot, err := authenticatePath(c, state, snapshot.credentials)
+	if err != nil || snapshot.partners[slot] == "" {
 		return
 	}
 	c.SetDeadline(time.Time{})
+	role := snapshot.role(slot)
 	me.identity = role
-	opposite := snapshot.partners[role]
+	opposite := snapshot.role(snapshot.partners[slot])
+	onRevoke := role.onRevoke(me.abort)
+	defer onRevoke()
 	var obsolete, formerPartner *tcpPeer
 	r.mu.Lock()
+	if role.revoked() {
+		r.mu.Unlock()
+		return
+	}
 	if obsolete = r.roles[role]; obsolete != nil {
 		// Authentication has completed. A new socket for this fixed role
 		// replaces the old generation without waiting for kernel retransmits.
