@@ -52,6 +52,16 @@ func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 	until(t, func() bool { return len(oldBack.Ready()) == 4 && len(oldFront.Ready()) == 4 })
 	checkDelivery(t, oldFront, oldReceive, 4, false)
 
+	wantEndpoints := map[string]string{
+		"first": firstRelay.Address, "first/tcp": firstRelay.TCPAddress,
+		"second": secondRelay.Address, "second/tcp": secondRelay.TCPAddress,
+	}
+	for _, path := range oldFront.Stats() {
+		if path.Endpoint != wantEndpoints[path.Name] {
+			t.Fatalf("path %q shows endpoint %q, expected %q", path.Name, path.Endpoint, wantEndpoints[path.Name])
+		}
+	}
+
 	send := func(listener *RelayListener, method, suffix string, value any) *httptest.ResponseRecorder {
 		t.Helper()
 		body, err := json.Marshal(value)

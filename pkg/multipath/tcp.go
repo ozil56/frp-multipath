@@ -244,6 +244,9 @@ func (p *clientPath) joinTCP(ctx context.Context, receive func([]byte, bool)) bo
 	} else {
 		c.SetDeadline(time.Now().Add(25 * time.Second))
 	}
+	remote := raw.RemoteAddr().String()
+	p.remoteEndpoint.Store(&remote)
+	defer p.remoteEndpoint.Store(nil)
 	p.waiting.Store(true)
 	err = expectMarker(c, pairReady)
 	p.waiting.Store(false)

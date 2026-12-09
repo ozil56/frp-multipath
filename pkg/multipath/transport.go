@@ -115,6 +115,7 @@ type pathEvent struct {
 
 type PathStats struct {
 	Relay            string     `json:"relay"`
+	Endpoint         string     `json:"endpoint"`
 	Transport        string     `json:"transport"`
 	Name             string     `json:"name"`
 	Ready            bool       `json:"ready"`
@@ -141,6 +142,7 @@ type clientPath struct {
 	tlsConfig                                             *tls.Config
 	credential                                            *endpointCredential
 	active                                                atomic.Pointer[pathQueues]
+	remoteEndpoint                                        atomic.Pointer[string]
 	streamRx, streamTx, dgramRx, dgramTx, drops, sessions atomic.Uint64
 	writeStalls                                           atomic.Uint64
 	lastReady, lastDisconnect, lastDialError              atomic.Pointer[pathEvent]
@@ -322,12 +324,20 @@ func (c *Client) runDemand(ctx context.Context) {
 func (c *Client) Stats() []PathStats {
 	stats := make([]PathStats, 0, len(c.paths))
 	for _, p := range c.paths {
-		s := PathStats{Name: p.name, Relay: p.relay.Name, Transport: p.protocol, Ready: p.active.Load() != nil, WaitingForPeer: p.waiting.Load(), ReliableRx: p.streamRx.Load(),
+		endpoint := p.relay.Address
+		if p.protocol == "tcp" {
+			endpoint = p.relay.TCPAddress
+		}
+		if remote := p.remoteEndpoint.Load(); remote != nil {
+			endpoint = *remote
+		}
+		q := p.active.Load()
+		s := PathStats{Name: p.name, Relay: p.relay.Name, Endpoint: endpoint, Transport: p.protocol, Ready: q != nil, WaitingForPeer: p.waiting.Load(), ReliableRx: p.streamRx.Load(),
 			ReliableTx: p.streamTx.Load(), DatagramRx: p.dgramRx.Load(), DatagramTx: p.dgramTx.Load(), QueueDrops: p.drops.Load()}
 		s.WriteStalls = p.writeStalls.Load()
 		s.LastReady, s.LastDisconnect, s.LastDialError = p.lastReady.Load(), p.lastDisconnect.Load(), p.lastDialError.Load()
 		s.LastReliableRxMS, s.LastDatagramRxMS = p.lastReliableRx.Load(), p.lastDatagramRx.Load()
-		if q := p.active.Load(); q != nil {
+		if q != nil {
 			s.ReliableQueued, s.DatagramQueued = len(q.reliable), len(q.datagrams)
 		}
 		if n := p.sessions.Load(); n > 0 {
@@ -424,6 +434,9 @@ func (p *clientPath) join(ctx context.Context, receive func([]byte, bool)) bool 
 	if err = sendPathHello(stream, conn.ConnectionState().TLS, p.credential); err != nil {
 		return failed("hello", err)
 	}
+	remote := conn.RemoteAddr().String()
+	p.remoteEndpoint.Store(&remote)
+	defer p.remoteEndpoint.Store(nil)
 	p.waiting.Store(true)
 	err = expectMarker(stream, pairReady)
 	p.waiting.Store(false)

@@ -19,10 +19,9 @@ type panelSnapshot struct {
 		Name, Role, Local, Phase string
 		Traffic                  struct{ TCPActive, UDPActive int }
 		Paths                    []struct {
-			Name, Relay, Transport                                     string
-			Ready, WaitingForPeer                                      bool
-			ReliableTx, ReliableRx, DatagramTx, DatagramRx, Reconnects uint64
-			LastDialError, LastDisconnect                              struct{ Reason string }
+			Relay, Endpoint, Transport    string
+			Ready, WaitingForPeer         bool
+			LastDialError, LastDisconnect struct{ Reason string }
 		}
 	}
 }
@@ -33,8 +32,8 @@ func (p *endpointPanel) createStatus() {
 	p.updated = p.label("", 20, 103, 656, 24)
 	p.table = p.control(0, "SysListView32", "", 20, 136, 658, 221, 1|4|8|0x8000|0x10000, 0x200)
 	win("SendMessageW").Call(p.table, 0x1036, 0x10020, 0x10020)
-	headers := []string{"目标", "中继", "公网传输", "状态", "流帧 收 / 发", "数据报 收 / 发", "重连"}
-	widths := []int{94, 83, 77, 72, 123, 124, 50}
+	headers := []string{"目标", "中继", "公网传输", "状态"}
+	widths := []int{105, 250, 115, 157}
 	for i, s := range headers {
 		c := column{mask: 6, width: int32(p.d(widths[i])), text: wz(s)}
 		win("SendMessageW").Call(p.table, 0x1061, uintptr(i), uintptr(unsafe.Pointer(&c)))
@@ -90,15 +89,18 @@ func (p *endpointPanel) refreshStatus() {
 				if transport == "TCP" {
 					transport = "TCP/TLS"
 				}
-				list = append(list, []string{t.Name, v.Relay, transport, status, fmt.Sprintf("%d / %d", v.ReliableRx, v.ReliableTx),
-					fmt.Sprintf("%d / %d", v.DatagramRx, v.DatagramTx), fmt.Sprint(v.Reconnects)})
+				address := v.Endpoint
+				if address == "" {
+					address = v.Relay
+				}
+				list = append(list, []string{t.Name, address, transport, status})
 				if !v.Ready && !v.WaitingForPeer && t.Phase != "idle" {
 					reason := v.LastDialError.Reason
 					if reason == "" {
 						reason = v.LastDisconnect.Reason
 					}
 					if reason != "" {
-						notes = append(notes, t.Name+" · "+v.Relay+" "+transport+"  "+reason)
+						notes = append(notes, t.Name+" · "+address+" "+transport+"  "+reason)
 					}
 				}
 			}

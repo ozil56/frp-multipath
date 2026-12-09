@@ -18,6 +18,7 @@ import (
 	"unsafe"
 
 	"github.com/fatedier/frp/pkg/multipath"
+	"golang.org/x/sys/windows"
 )
 
 func TestNativeRelayPanel(t *testing.T) {
@@ -35,7 +36,7 @@ func TestNativeRelayPanel(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(root, "config.example.json"), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	status := fmt.Sprintf(`{"at":%q,"pid":123,"targets":[{"name":"桌面","role":"ingress","local":"127.0.0.1:16386","paths":[{"name":"第一台","relay":"第一台","transport":"quic","ready":true,"datagramRx":6},{"name":"第一台/tcp","relay":"第一台","transport":"tcp","ready":false,"lastDialError":{"reason":"test offline"}}],"traffic":{"tcpActive":1,"udpActive":2}}]}`, time.Now().UTC().Format(time.RFC3339Nano))
+	status := fmt.Sprintf(`{"at":%q,"pid":123,"targets":[{"name":"桌面","role":"ingress","local":"127.0.0.1:16386","paths":[{"name":"第一台","relay":"第一台","endpoint":"198.51.100.5:6500","transport":"quic","ready":true,"datagramRx":6},{"name":"第一台/tcp","relay":"第一台","endpoint":"198.51.100.6:6501","transport":"tcp","ready":false,"lastDialError":{"reason":"test offline"}}],"traffic":{"tcpActive":1,"udpActive":2}}]}`, time.Now().UTC().Format(time.RFC3339Nano))
 	p := endpointPanel{file: filepath.Join(root, "config.json")}
 	stop, err := serveStatus(context.Background(), p.file, func(w io.Writer) { _, _ = io.WriteString(w, status+"\n") })
 	if err != nil {
@@ -68,6 +69,18 @@ func exercisePanel(p *endpointPanel, initial releaseConfig) error {
 	count, _, _ := win("SendMessageW").Call(p.table, 0x1004, 0, 0)
 	if count != 2 || !strings.Contains(textOf(p.headline), "1 / 2") || !strings.Contains(textOf(p.details), "test offline") {
 		return fmt.Errorf("live status table: %d %s %s", count, textOf(p.headline), textOf(p.details))
+	}
+	header, _, _ := win("SendMessageW").Call(p.table, 0x101f, 0, 0)
+	if columns, _, _ := win("SendMessageW").Call(header, 0x1200, 0, 0); columns != 4 {
+		return fmt.Errorf("live status panel has %d columns, expected 4", columns)
+	}
+	for i, expected := range []string{"198.51.100.5:6500", "198.51.100.6:6501"} {
+		var buffer [80]uint16
+		row := item{sub: 1, text: &buffer[0], max: int32(len(buffer))}
+		win("SendMessageW").Call(p.table, 0x1073, uintptr(i), uintptr(unsafe.Pointer(&row)))
+		if got := windows.UTF16ToString(buffer[:]); got != expected {
+			return fmt.Errorf("relay row %d shows %q, expected %q", i, got, expected)
+		}
 	}
 	win("SendMessageW").Call(p.hw, 0x10, 0, 0)
 	visible, _, _ := win("IsWindowVisible").Call(p.hw)
