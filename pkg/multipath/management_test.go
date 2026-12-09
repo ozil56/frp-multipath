@@ -8,11 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 )
 
-func TestManagementIssuesAndSynchronizesLiveTarget(t *testing.T) {
+func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	static := EndpointPair{Name: "existing", Credential: strings.Repeat("ab12", 16)}
@@ -28,23 +27,11 @@ func TestManagementIssuesAndSynchronizesLiveTarget(t *testing.T) {
 		t.Cleanup(func() { _ = listener.Close() })
 		return relay, listener, file
 	}
-	peerRelay, peer, _ := start(&ManagementConfig{StateFile: filepath.Join(t.TempDir(), "state.json"), ControllerURL: "https://controller.test"})
-	peerRelay.Name = "peer"
-	var reachable atomic.Bool
-	peerHTTP := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, password, _ := r.BasicAuth()
-		if !reachable.Load() || user != "test-admin" || password != "test-password" {
-			http.Error(w, "Peer unavailable", http.StatusUnauthorized)
-			return
-		}
-		peer.Dashboard().ServeHTTP(w, r)
-	}))
-	t.Cleanup(peerHTTP.Close)
-	leaderRelay, leader, config := start(&ManagementConfig{StateFile: filepath.Join(t.TempDir(), "state.json"),
-		Peers: []ManagementPeer{{URL: peerHTTP.URL, User: "test-admin", Password: "test-password"}}})
-	leaderRelay.Name = "leader"
-	leader.admin.client = peerHTTP.Client()
-	relays := []Relay{leaderRelay, peerRelay}
+	firstRelay, first, config := start(&ManagementConfig{StateFile: filepath.Join(t.TempDir(), "state.json")})
+	firstRelay.Name = "first"
+	secondRelay, second, _ := start(&ManagementConfig{StateFile: filepath.Join(t.TempDir(), "state.json")})
+	secondRelay.Name = "second"
+	relays := []Relay{firstRelay, secondRelay}
 	endpoint := func(name, role, key string) (*Client, chan inbound) {
 		t.Helper()
 		data := make(chan inbound, 8)
@@ -60,37 +47,38 @@ func TestManagementIssuesAndSynchronizesLiveTarget(t *testing.T) {
 	until(t, func() bool { return len(oldBack.Ready()) == 4 && len(oldFront.Ready()) == 4 })
 	checkDelivery(t, oldFront, oldReceive, 4, false)
 
-	create := func() *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, managementAPI, strings.NewReader(`{"name":"new-pc"}`))
+	post := func(listener *RelayListener, suffix string, value any) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(value)
+		requireOK(t, err)
+		r := httptest.NewRequest(http.MethodPost, managementAPI+suffix, strings.NewReader(string(body)))
 		r.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		leader.Dashboard().ServeHTTP(w, r)
+		listener.Dashboard().ServeHTTP(w, r)
 		return w
 	}
-	if w := create(); w.Code != http.StatusBadGateway {
-		t.Fatalf("offline peer returned HTTP %d", w.Code)
-	}
-	stored, err := os.ReadFile(leader.admin.base.Management.StateFile)
-	requireOK(t, err)
-	var pending []managedTarget
-	requireOK(t, json.Unmarshal(stored, &pending))
-	if len(pending) != 1 || pending[0].Synced {
-		t.Fatal("pending operation did not preserve the generated key")
-	}
-	reachable.Store(true)
-	w := create()
+	w := post(first, "", map[string]string{"name": "new-pc"})
 	if w.Code != http.StatusOK {
-		t.Fatalf("retry returned HTTP %d", w.Code)
+		t.Fatalf("create returned HTTP %d", w.Code)
 	}
 	var issued managedTarget
 	requireOK(t, json.Unmarshal(w.Body.Bytes(), &issued))
-	if !issued.Synced || issued.Credential != pending[0].Credential || peer.admin.active.Load().credentials[issued.Name] != issued.Credential {
-		t.Fatal("credential was not synchronized with the peer")
+	if _, exists := second.admin.active.Load().credentials[issued.Name]; exists {
+		t.Fatal("creation changed another relay")
+	}
+	for range 2 {
+		if w := post(second, "/import", issued); w.Code != http.StatusNoContent {
+			t.Fatalf("paste returned HTTP %d", w.Code)
+		}
+	}
+	wrong := managedTarget{Name: issued.Name, Credential: strings.Repeat("cd34", 16)}
+	if w := post(second, "/import", wrong); w.Code != http.StatusConflict {
+		t.Fatalf("different key returned HTTP %d", w.Code)
 	}
 	listed := httptest.NewRecorder()
-	leader.Dashboard().ServeHTTP(listed, httptest.NewRequest(http.MethodGet, managementAPI, nil))
-	if strings.Contains(listed.Body.String(), issued.Credential) {
-		t.Fatal("target listing disclosed its credential")
+	second.Dashboard().ServeHTTP(listed, httptest.NewRequest(http.MethodGet, managementAPI, nil))
+	if !strings.Contains(listed.Body.String(), issued.Name) || strings.Contains(listed.Body.String(), issued.Credential) {
+		t.Fatal("target listing did not return only target metadata")
 	}
 	newBack, newReceive := endpoint(issued.Name, "backend", issued.Credential)
 	newFront, _ := endpoint(issued.Name, "ingress", issued.Credential)

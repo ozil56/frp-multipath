@@ -1,37 +1,25 @@
 # Multi-Relay 管理页
 
-带管理功能的增强版 frps 使用已有的 Dashboard 登录和 Basic Auth。启用后，左侧 **Proxies** 下出现 **Multi-Relay**。单台中继可以独立签发，多个中继可指定一台作为签发入口。
+带管理功能的增强版 frps 沿用已有的 Dashboard 登录。启用后，左栏 **Proxies** 下出现 **Multi-Relay**。
 
-## 签发中继
+## 添加目标
 
-在 `relay.json` 根级加入 `management`。给运行 frps 的账户创建 `stateFile` 的父目录，Linux 权限设为 `0700`。该文件由程序持久化保存，需随配置备份。已有 `pairs` 继续生效，新增目标由管理页保存。
+1. 登录任一台计划使用的 frps，进入 **Proxies → Multi-Relay**。选择 **Generate new**，填目标名，例如 `office-pc`，点击 **Create credential**，再点击 **Copy**。
+2. 分别登录其余要使用的 frps，选择 **Paste existing**，填入同一个目标名和刚复制的密钥，点击 **Add credential**。
+3. 将同一个目标名和密钥填写到 frpc 和 frpc-access 的 `[[targets]]`，并列出已录入该目标的中继。 [两端 TOML 示例](../README.md#认证与三端配置)
 
-```json
-{
-  "management": {
-    "stateFile": "/var/lib/frps-multi-relay/targets.json",
-    "peers": [
-      {"url": "https://relay-2.example.net", "user": "PEER_ADMIN", "password": "REPLACE_PEER_DASHBOARD_PASSWORD"}
-    ]
-  }
-}
-```
+每次保存立即在当前 frps 生效。不需要为 frps 配置相互访问地址或分享 Dashboard 账号。为同一目标重复录入相同密钥可以直接通过。已有同名目标使用另一把密钥时，页面会报冲突，原密钥保留。
 
-`peers` 使用各从中继的 HTTPS 管理地址和登录凭据。单机部署可省略 `peers`。设置后应保护 `relay.json` 的读取权限。
+## 启用管理页
 
-## 其他中继
-
-在各从中继的 `relay.json` 根级加入 `management`，将 `controllerURL` 指向签发入口。
+在每台 frps 的 `relay.json` 根级加入以下配置，再分别重启一次 frps。
 
 ```json
 {
   "management": {
-    "stateFile": "/var/lib/frps-multi-relay/targets.json",
-    "controllerURL": "https://relay-1.example.net"
+    "stateFile": "/var/lib/frps-multi-relay/targets.json"
   }
 }
 ```
 
-开启功能时需要重启各自的 frps。之后新增目标会在线加载。若一台中继暂时不可达，页面会提示同步失败。重试同一个目标名会继续同步原密钥，成功后才显示密钥。
-
-在签发页输入目标名，点击 **Create credential** 后点 **Copy**。发布端和访问端在各自的 `[[targets]]` 中填写同名目标和同一把密钥。 [两端 TOML 示例](../README.md#认证与三端配置)
+为运行 frps 的账户创建这个文件的父目录，Linux 权限设为 `0700`。程序将管理页新增的目标保存到这台 frps 的 `targets.json`，请按含密钥的配置文件备份。原先在 `relay.json` 的 `pairs` 中配置的目标继续生效。

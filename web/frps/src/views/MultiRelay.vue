@@ -7,31 +7,33 @@
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
 
-    <el-card v-if="data?.controllerURL" shadow="never">
-      This relay receives targets from the controller.
-      <el-link :href="`${data.controllerURL.replace(/\/$/, '')}/static/#/multi-relay`" type="primary">
-        Open Multi-Relay controller
-      </el-link>
-    </el-card>
-
-    <el-card v-else-if="data" shadow="never">
-      <template #header><h2>Create a credential</h2></template>
-      <form @submit.prevent="create" class="create-form">
+    <el-card v-if="data" shadow="never">
+      <template #header><h2>Manage credentials</h2></template>
+      <el-radio-group v-model="mode" :disabled="busy" aria-label="Credential action" @change="clearResult">
+        <el-radio-button value="create">Generate new</el-radio-button>
+        <el-radio-button value="paste">Paste existing</el-radio-button>
+      </el-radio-group>
+      <form @submit.prevent="saveCredential" class="credential-form">
         <div class="name-field">
           <label for="multi-relay-target">Target name</label>
-          <el-input id="multi-relay-target" v-model="name" maxlength="64" placeholder="Example: office-pc" />
+          <el-input id="multi-relay-target" v-model="name" :disabled="busy" maxlength="64" placeholder="Example: office-pc" />
         </div>
-        <el-button type="primary" native-type="submit" :loading="busy" :disabled="!validName">
-          Create credential
+        <div v-if="mode === 'paste'" class="name-field">
+          <label for="multi-relay-paste">Existing credential</label>
+          <el-input id="multi-relay-paste" v-model="pasted" type="password" autocomplete="off" show-password :disabled="busy" />
+        </div>
+        <el-button type="primary" native-type="submit" :loading="busy" :disabled="!canSave">
+          {{ mode === 'create' ? 'Create credential' : 'Add credential' }}
         </el-button>
       </form>
+      <p v-if="saved" role="status">Credential for {{ saved }} saved on this relay.</p>
       <div v-if="created" class="credential-result">
         <label for="multi-relay-credential">Credential for {{ created.name }}</label>
         <div class="credential-row">
           <el-input id="multi-relay-credential" :model-value="created.credential" readonly />
           <el-button @click="copy">{{ copied ? 'Copied' : 'Copy' }}</el-button>
         </div>
-        <p>Use the same target name and credential in frpc and frpc-access.</p>
+        <p>Paste the same target name and credential on each relay you use. Enter them in frpc and frpc-access.</p>
       </div>
     </el-card>
 
@@ -41,8 +43,8 @@
         <el-table-column prop="name" label="Target" />
         <el-table-column label="Status" width="150">
           <template #default="{ row }">
-            <el-tag :type="row.state === 'pending' ? 'warning' : 'info'">
-              {{ row.state === 'pending' ? 'Sync pending' : row.state === 'ready' ? 'Ready' : 'Configured' }}
+            <el-tag :type="row.state === 'ready' ? 'success' : 'info'">
+              {{ row.state === 'ready' ? 'Ready' : 'Configured' }}
             </el-tag>
           </template>
         </el-table-column>
@@ -57,12 +59,18 @@ import { multiRelay, type RelayTargets } from '../api/multiRelay'
 
 const data = ref<RelayTargets>()
 const name = ref('')
+const mode = ref('create')
+const pasted = ref('')
+const saved = ref('')
 const created = ref<{ name: string; credential: string }>()
 const loading = ref(false)
 const busy = ref(false)
 const copied = ref(false)
 const error = ref('')
-const validName = computed(() => /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name.value.trim()))
+const canSave = computed(() =>
+  /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name.value.trim()) &&
+  (mode.value === 'create' || /^[0-9a-f]{64}$/.test(pasted.value.trim())),
+)
 
 async function refresh() {
   loading.value = true
@@ -76,17 +84,33 @@ async function refresh() {
   }
 }
 
-async function create() {
-  if (!validName.value || busy.value) return
-  busy.value = true
-  error.value = ''
+function clearResult() {
   copied.value = false
   created.value = undefined
+  saved.value = ''
+  error.value = ''
+  pasted.value = ''
+}
+
+async function saveCredential() {
+  if (!canSave.value || busy.value) return
+  busy.value = true
+  copied.value = false
+  created.value = undefined
+  saved.value = ''
+  error.value = ''
+  const target = name.value.trim()
   try {
-    created.value = await multiRelay.create(name.value.trim())
+    if (mode.value === 'create') {
+      created.value = await multiRelay.create(target)
+    } else {
+      await multiRelay.addExisting(target, pasted.value.trim())
+      pasted.value = ''
+      saved.value = target
+    }
     await refresh()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Could not create credential'
+    error.value = e instanceof Error ? e.message : 'Could not save credential'
   } finally {
     busy.value = false
   }
@@ -114,7 +138,7 @@ onMounted(refresh)
   padding: 20px;
 }
 .page-header,
-.create-form,
+.credential-form,
 .credential-row {
   display: flex;
   align-items: end;
@@ -124,6 +148,7 @@ onMounted(refresh)
   justify-content: space-between;
   align-items: center;
 }
+.credential-form { margin-top: 12px; }
 h1, h2 { margin: 0; }
 h2 { font-size: 16px; }
 label { display: block; margin-bottom: 6px; }
@@ -131,7 +156,7 @@ label { display: block; margin-bottom: 6px; }
 .credential-result { margin-top: 16px; }
 .credential-result p { color: var(--el-text-color-secondary); margin-bottom: 0; }
 @media (max-width: 600px) {
-  .create-form { display: grid; }
+  .credential-form { display: grid; }
   .multi-relay-page { padding: 12px; }
 }
 </style>
