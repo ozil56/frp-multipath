@@ -1,0 +1,14 @@
+{
+  "listen": "0.0.0.0:6500",
+  "tcpListen": "0.0.0.0:6500",
+  "pairs": [
+    {
+      "name": "desktop",
+      "credential": "REPLACE_DESKTOP"
+    },
+    {
+      "name": "lab",
+      "credential": "REPLACE_LAB"
+    }
+  ]
+}

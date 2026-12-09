@@ -1,0 +1,31 @@
+{
+  "relays": [
+    {
+      "name": "relay-1",
+      "address": "relay-1.example.net:6500",
+      "tcpAddress": "relay-1.example.net:6500"
+    },
+    {
+      "name": "relay-2",
+      "address": "relay-2.example.net:6500",
+      "tcpAddress": "relay-2.example.net:6500"
+    },
+    {
+      "name": "relay-3",
+      "address": "relay-3.example.net:6500",
+      "tcpAddress": "relay-3.example.net:6500"
+    }
+  ],
+  "targets": [
+    {
+      "name": "desktop",
+      "listen": "127.0.0.1:16388",
+      "backend": "127.0.0.1:3389"
+    },
+    {
+      "name": "lab",
+      "listen": "127.0.0.1:16380",
+      "backend": "127.0.0.1:3389"
+    }
+  ]
+}

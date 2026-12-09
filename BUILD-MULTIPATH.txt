@@ -1,0 +1,20 @@
+FRP Multipath 2.4.0 源码构建
+
+在源码根目录使用 Go 1.26 或更新版本。当前仓库的 Windows 测试和构建命令如下。
+
+    $env:GOOS='windows'
+    $env:GOARCH='amd64'
+    $env:CGO_ENABLED='0'
+    go test ./pkg/multipath ./cmd/frp-mp ./cmd/frps
+    go build -trimpath -ldflags='-s -w -H=windowsgui' -o frpc.exe ./cmd/frp-mp
+    go build -trimpath -ldflags='-s -w' -tags=frps -o frps.exe ./cmd/frps
+
+Windows 访问端 rdp-race.exe 与发布端 frpc.exe 使用同一构建。配置决定访问或发布角色。
+
+交叉构建 Linux x64 中继
+
+    $env:GOOS='linux'
+    go build -trimpath -ldflags='-s -w' -tags=frps -o frps ./cmd/frps
+
+普通 frpc 入口保留在 cmd/frpc。多路协议在 pkg/multipath，Windows 端点和托盘在 cmd/frp-mp。
+部署指南见 doc/multipath-setup.md。发布包随附第三方许可证和依赖清单。

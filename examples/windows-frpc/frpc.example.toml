@@ -1,0 +1,24 @@
+version = 1
+
+log.to = "log/frpc.log"
+
+[[relays]]
+name = "relay-1"
+address = "relay-1.example.net:6500"
+tcpAddress = "relay-1.example.net:6500"
+
+[[relays]]
+name = "relay-2"
+address = "relay-2.example.net:6500"
+tcpAddress = "relay-2.example.net:6500"
+
+[[relays]]
+name = "relay-3"
+address = "relay-3.example.net:6500"
+tcpAddress = "relay-3.example.net:6500"
+
+[[targets]]
+name = "desktop"
+role = "backend"
+local = "127.0.0.1:3389"
+credential = "REPLACE_DESKTOP"
