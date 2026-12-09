@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -24,12 +25,13 @@ const homeIdentity = "home.frp.test"
 const backendIdentity = "wx.frp.test"
 
 type ServerConfig struct {
-	Listen      string         `json:"listen"`
-	TCPListen   string         `json:"tcpListen,omitempty"`
-	CAFile      string         `json:"caFile"`
-	CertFile    string         `json:"certFile"`
-	KeyFile     string         `json:"keyFile"`
-	Pairs       []EndpointPair `json:"pairs,omitempty"`
+	Listen      string            `json:"listen"`
+	TCPListen   string            `json:"tcpListen,omitempty"`
+	CAFile      string            `json:"caFile"`
+	CertFile    string            `json:"certFile"`
+	KeyFile     string            `json:"keyFile"`
+	Pairs       []EndpointPair    `json:"pairs,omitempty"`
+	Management  *ManagementConfig `json:"management,omitempty"`
 	partners    map[string]string
 	credentials map[string]string
 }
@@ -125,9 +127,18 @@ func relayConfig(file string) (ServerConfig, *tls.Config, error) {
 			return cfg, nil, err
 		}
 	}
-	cfg.partners, err = pairPartners(cfg.Pairs)
-	if err != nil {
-		return cfg, nil, err
+	return prepareRelay(cfg)
+}
+
+func prepareRelay(cfg ServerConfig) (ServerConfig, *tls.Config, error) {
+	if len(cfg.Pairs) == 0 && cfg.Management != nil {
+		cfg.partners = make(map[string]string)
+	} else {
+		partners, err := pairPartners(cfg.Pairs)
+		if err != nil {
+			return cfg, nil, err
+		}
+		cfg.partners = partners
 	}
 	for _, addr := range []string{cfg.Listen, cfg.TCPListen} {
 		if addr == "" && cfg.Listen != "" {
@@ -221,7 +232,11 @@ func relayConfig(file string) (ServerConfig, *tls.Config, error) {
 func legacySlot(leaf *x509.Certificate) string { return strings.ToLower(leaf.DNSNames[0]) }
 
 func CheckServerConfig(path string) error {
-	_, _, err := relayConfig(path)
+	cfg, tc, err := relayConfig(path)
+	if err != nil || cfg.Management == nil {
+		return err
+	}
+	_, err = openManagement(cfg, tc)
 	return err
 }
 
@@ -231,19 +246,19 @@ type relayPeer struct {
 }
 
 type pairRegistry struct {
-	mu          sync.Mutex
-	waiting     map[string]*relayPeer
-	partners    map[string]string
-	credentials map[string]string
+	mu      sync.Mutex
+	waiting map[string]*relayPeer
+	current func() *relaySnapshot
 }
 
-type relayListener struct {
+type RelayListener struct {
 	*quic.Listener
 	cancel context.CancelFunc
 	tcp    net.Listener
+	admin  *relayManagement
 }
 
-func (l *relayListener) Close() error {
+func (l *RelayListener) Close() error {
 	l.cancel()
 	if l.tcp != nil {
 		l.tcp.Close()
@@ -251,26 +266,47 @@ func (l *relayListener) Close() error {
 	return l.Listener.Close()
 }
 
-func Listen(ctx context.Context, path string) (io.Closer, error) {
+func (l *RelayListener) Dashboard() http.Handler {
+	if l.admin == nil {
+		return nil
+	}
+	return l.admin
+}
+
+func Listen(ctx context.Context, path string) (*RelayListener, error) {
 	cfg, tc, err := relayConfig(path)
 	if err != nil {
 		return nil, err
 	}
-	listener, err := quic.ListenAddr(cfg.Listen, tc, quicConfig())
+	initial := makeRelaySnapshot(tc, cfg.partners, cfg.credentials)
+	current := func() *relaySnapshot { return initial }
+	var admin *relayManagement
+	if cfg.Management != nil {
+		admin, err = openManagement(cfg, tc)
+		if err != nil {
+			return nil, err
+		}
+		current = admin.active.Load
+	}
+	quicTLS := tc.Clone()
+	quicTLS.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		return current().quicTLS, nil
+	}
+	listener, err := quic.ListenAddr(cfg.Listen, quicTLS, quicConfig())
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	var tcp net.Listener
 	if cfg.TCPListen != "" {
-		tcp, err = startTCPRelay(ctx, cfg.TCPListen, tc, cfg.partners, cfg.credentials)
+		tcp, err = startTCPRelayWithState(ctx, cfg.TCPListen, current, admin != nil)
 		if err != nil {
 			cancel()
 			listener.Close()
 			return nil, err
 		}
 	}
-	registry := &pairRegistry{waiting: make(map[string]*relayPeer), partners: cfg.partners, credentials: cfg.credentials}
+	registry := &pairRegistry{waiting: make(map[string]*relayPeer), current: current}
 	go func() {
 		defer cancel()
 		defer listener.Close()
@@ -282,7 +318,7 @@ func Listen(ctx context.Context, path string) (io.Closer, error) {
 			go registry.register(ctx, conn)
 		}
 	}()
-	return &relayListener{Listener: listener, cancel: cancel, tcp: tcp}, nil
+	return &RelayListener{Listener: listener, cancel: cancel, tcp: tcp, admin: admin}, nil
 }
 
 func (r *pairRegistry) register(runCtx context.Context, conn *quic.Conn) {
@@ -299,8 +335,9 @@ func (r *pairRegistry) register(runCtx context.Context, conn *quic.Conn) {
 		return
 	}
 	stream.SetReadDeadline(time.Now().Add(5 * time.Second))
-	role, err := authenticatePath(stream, conn.ConnectionState().TLS, r.credentials)
-	if err != nil || r.partners[role] == "" {
+	snapshot := r.current()
+	role, err := authenticatePath(stream, conn.ConnectionState().TLS, snapshot.credentials)
+	if err != nil || snapshot.partners[role] == "" {
 		return
 	}
 	stream.SetReadDeadline(time.Time{})
@@ -311,7 +348,7 @@ func (r *pairRegistry) register(runCtx context.Context, conn *quic.Conn) {
 		return
 	}
 	r.waiting[role] = me
-	opposite := r.partners[role]
+	opposite := snapshot.partners[role]
 	other := r.waiting[opposite]
 	r.mu.Unlock()
 	// Only the second arrival observes a complete pair. An existing role remains

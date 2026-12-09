@@ -120,7 +120,8 @@ type Service struct {
 	rc *controller.ResourceController
 
 	// web server for dashboard UI and apis
-	webServer *httppkg.Server
+	webServer  *httppkg.Server
+	multiRelay http.Handler
 	// HTTP vhost resources are started and owned by NewService.
 	httpVhostServer   *http.Server
 	httpVhostListener net.Listener
@@ -144,6 +145,10 @@ type Service struct {
 }
 
 func NewService(cfg *v1.ServerConfig) (*Service, error) {
+	return NewServiceWithMultiRelay(cfg, nil)
+}
+
+func NewServiceWithMultiRelay(cfg *v1.ServerConfig, multiRelay http.Handler) (*Service, error) {
 	tlsConfig, err := transport.NewServerTLSConfig(
 		cfg.Transport.TLS.CertFile,
 		cfg.Transport.TLS.KeyFile,
@@ -186,6 +191,7 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 		httpVhostRouter:   vhost.NewRouters(),
 		auth:              authRuntime,
 		webServer:         webServer,
+		multiRelay:        multiRelay,
 		tlsConfig:         tlsConfig,
 		cfg:               cfg,
 		ctx:               context.Background(),

@@ -80,6 +80,15 @@
           >
             Proxies
           </router-link>
+          <router-link
+            v-if="showMultiRelay"
+            to="/multi-relay"
+            class="sidebar-link"
+            :class="{ active: route.path === '/multi-relay' }"
+            @click="closeSidebar"
+          >
+            Multi-Relay
+          </router-link>
         </nav>
       </aside>
 
@@ -91,12 +100,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDark } from '@vueuse/core'
 import { Moon, Sunny } from '@element-plus/icons-vue'
 import GitHubIcon from './assets/icons/github.svg?component'
 import LogoIcon from './assets/icons/logo.svg?component'
+import { multiRelay } from './api/multiRelay'
 import { useResponsive } from './composables/useResponsive'
 
 const route = useRoute()
@@ -104,6 +114,16 @@ const isDark = useDark()
 const { isMobile } = useResponsive()
 
 const sidebarOpen = ref(false)
+const showMultiRelay = ref(false)
+
+onMounted(async () => {
+  try {
+    await multiRelay.list()
+    showMultiRelay.value = true
+  } catch {
+    // The ordinary frps dashboard does not register the optional API.
+  }
+})
 
 const toggleSidebar = () => {
   sidebarOpen.value = !sidebarOpen.value

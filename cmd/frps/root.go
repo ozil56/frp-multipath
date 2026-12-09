@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
@@ -115,12 +116,17 @@ func Execute() {
 
 func runServer(cfg *v1.ServerConfig) (err error) {
 	log.InitLogger(cfg.Log.To, cfg.Log.Level, int(cfg.Log.MaxDays), cfg.Log.DisablePrintColor)
+	var multiRelay http.Handler
 	if multipathFile != "" {
 		relay, err := multipath.Listen(context.Background(), multipathFile)
 		if err != nil {
 			return err
 		}
 		defer relay.Close()
+		multiRelay = relay.Dashboard()
+		if multiRelay != nil && (cfg.WebServer.Port <= 0 || cfg.WebServer.User == "" || cfg.WebServer.Password == "") {
+			return fmt.Errorf("multi-relay management requires an authenticated FRP dashboard")
+		}
 		log.Infof("multipath relay enabled")
 	}
 
@@ -130,7 +136,7 @@ func runServer(cfg *v1.ServerConfig) (err error) {
 		log.Infof("frps uses command line arguments for config")
 	}
 
-	svr, err := server.NewService(cfg)
+	svr, err := server.NewServiceWithMultiRelay(cfg, multiRelay)
 	if err != nil {
 		return err
 	}

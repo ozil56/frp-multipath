@@ -37,6 +37,10 @@ func (svr *Service) registerRouteHandlers(helper *httppkg.RouterRegisterHelper) 
 	}
 
 	apiController := adminapi.NewController(svr.cfg, svr.clientRegistry, svr.pxyManager)
+	if svr.multiRelay != nil {
+		subRouter.Handle("/api/multi-relay", svr.multiRelay).Methods(http.MethodGet, http.MethodPost)
+		subRouter.Handle("/api/multi-relay/import", svr.multiRelay).Methods(http.MethodPost)
+	}
 
 	// apis
 	subRouter.HandleFunc("/api/serverinfo", httppkg.MakeHTTPHandlerFunc(apiController.APIServerInfo)).Methods("GET")

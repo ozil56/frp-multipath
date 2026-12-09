@@ -44,18 +44,11 @@ func (p *tcpPeer) abort() {
 }
 
 type tcpRegistry struct {
-	mu          sync.Mutex
-	roles       map[string]*tcpPeer
-	partners    map[string]string
-	credentials map[string]string
+	mu    sync.Mutex
+	roles map[string]*tcpPeer
 }
 
-func startTCPRelay(ctx context.Context, addr string, base *tls.Config, partners, credentials map[string]string) (net.Listener, error) {
-	lc := net.ListenConfig{KeepAliveConfig: tcpKeepalive}
-	l, err := lc.Listen(ctx, "tcp", addr)
-	if err != nil {
-		return nil, err
-	}
+func makeRelaySnapshot(base *tls.Config, partners, credentials map[string]string) *relaySnapshot {
 	tc := base.Clone()
 	tc.NextProtos = nil
 	for _, protocol := range base.NextProtos {
@@ -65,12 +58,30 @@ func startTCPRelay(ctx context.Context, addr string, base *tls.Config, partners,
 			tc.NextProtos = append(tc.NextProtos, tcpALPN)
 		}
 	}
-	reg := &tcpRegistry{roles: make(map[string]*tcpPeer), partners: partners, credentials: credentials}
+	return &relaySnapshot{quicTLS: base, tcpTLS: tc, partners: partners, credentials: credentials}
+}
+
+func startTCPRelay(ctx context.Context, addr string, base *tls.Config, partners, credentials map[string]string) (net.Listener, error) {
+	snapshot := makeRelaySnapshot(base, partners, credentials)
+	return startTCPRelayWithState(ctx, addr, func() *relaySnapshot { return snapshot }, false)
+}
+
+func startTCPRelayWithState(ctx context.Context, addr string, current func() *relaySnapshot, managed bool) (net.Listener, error) {
+	lc := net.ListenConfig{KeepAliveConfig: tcpKeepalive}
+	l, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	reg := &tcpRegistry{roles: make(map[string]*tcpPeer)}
 	go func() {
 		stop := context.AfterFunc(ctx, func() { l.Close() })
 		defer stop()
 		// Leave admission capacity for replacements while all configured roles are connected.
-		limit := make(chan struct{}, 64+len(partners))
+		capacity := 64 + len(current().partners)
+		if managed {
+			capacity += 2 * maxManagedTargets
+		}
+		limit := make(chan struct{}, capacity)
 		for {
 			raw, err := l.Accept()
 			if err != nil {
@@ -82,7 +93,11 @@ func startTCPRelay(ctx context.Context, addr string, base *tls.Config, partners,
 			}
 			select {
 			case limit <- struct{}{}:
-				go func() { defer func() { <-limit }(); reg.serve(ctx, tls.Server(raw, tc)) }()
+				go func() {
+					defer func() { <-limit }()
+					snapshot := current()
+					reg.serve(ctx, tls.Server(raw, snapshot.tcpTLS), snapshot)
+				}()
 			default:
 				raw.Close()
 			}
@@ -91,7 +106,7 @@ func startTCPRelay(ctx context.Context, addr string, base *tls.Config, partners,
 	return l, nil
 }
 
-func (r *tcpRegistry) serve(ctx context.Context, c *tls.Conn) {
+func (r *tcpRegistry) serve(ctx context.Context, c *tls.Conn, snapshot *relaySnapshot) {
 	me := &tcpPeer{conn: c, done: make(chan struct{})}
 	defer me.close()
 	stop := context.AfterFunc(ctx, me.close)
@@ -104,13 +119,13 @@ func (r *tcpRegistry) serve(ctx context.Context, c *tls.Conn) {
 	if state.NegotiatedProtocol != tcpALPN && state.NegotiatedProtocol != keyTCPALPN {
 		return
 	}
-	role, err := authenticatePath(c, state, r.credentials)
-	if err != nil || r.partners[role] == "" {
+	role, err := authenticatePath(c, state, snapshot.credentials)
+	if err != nil || snapshot.partners[role] == "" {
 		return
 	}
 	c.SetDeadline(time.Time{})
 	me.identity = role
-	opposite := r.partners[role]
+	opposite := snapshot.partners[role]
 	var obsolete, formerPartner *tcpPeer
 	r.mu.Lock()
 	if obsolete = r.roles[role]; obsolete != nil {

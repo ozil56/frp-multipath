@@ -32,6 +32,8 @@ FRP Multipath 是基于 frp 的 TCP/UDP 多中继转发工具，最初为改善 
 
 多路认证以**目标名称**为单位。本例发布名为 `wx-server` 的桌面，使用两台中继。把示例域名替换为自己的中继地址，把三份配置里的 `REPLACE_WX_SERVER_KEY` 替换成**同一个随机密钥**（32 字节随机数，写成 64 个小写十六进制字符）。每个目标使用自己的密钥，同一目标在所有中继上的密钥一致。发布包中的 `init` 可以生成三端的配套配置。
 
+支持管理功能的 frps 可在 **Proxies** 下打开 **Multi-Relay**。管理员输入目标名并点击 **Create credential**，管理页会生成密钥并同步给已配置的中继。同步完成后复制密钥到两个 Windows 配置。 [Multi-Relay 管理配置](doc/multi-relay-management.md)
+
 ### 1. wx-server 发布端 `frpc-multipath.toml`
 
 把文件放在增强版 `frpc-multipath.exe` 旁。`name` 标明发布哪个目标，`role = "backend"` 声明发布角色，`local` 是 wx-server 自己的 RDP 服务地址。发布端用该目标的 `credential` 向两台中继认证。
