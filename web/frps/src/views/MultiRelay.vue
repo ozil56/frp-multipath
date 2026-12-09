@@ -46,9 +46,10 @@
             {{ row.source === 'file' ? 'Config file' : 'Dashboard' }}
           </template>
         </el-table-column>
-        <el-table-column label="Actions" width="138">
+        <el-table-column label="Actions" width="205">
           <template #default="{ row }">
             <template v-if="row.editable">
+              <el-button link type="primary" :disabled="busy" @click="openAction('view', row)">View key</el-button>
               <el-button link type="primary" :disabled="busy" @click="openAction('edit', row)">Edit</el-button>
               <el-button link type="danger" :disabled="busy" @click="openAction('delete', row)">Delete</el-button>
             </template>
@@ -59,15 +60,26 @@
     </el-card>
     <el-dialog
       v-model="showAction"
-      :title="action === 'edit' ? 'Edit target' : 'Delete target'"
+      :title="actionTitles[action]"
       width="min(480px, calc(100% - 32px))"
       :close-on-click-modal="false"
       :close-on-press-escape="!busy"
       :show-close="!busy"
+      @close="clearViewedCredential"
       @closed="closeAction"
     >
       <el-alert v-if="actionError" :title="actionError" type="error" :closable="false" show-icon />
-      <form id="multi-relay-action" v-if="selected" @submit.prevent="applyAction">
+      <div v-if="action === 'view' && selected">
+        <p v-if="loadingCredential" role="status">Loading credential…</p>
+        <template v-if="viewedCredential">
+          <label for="multi-relay-current-key">Credential for {{ selected.name }}</label>
+          <div class="credential-row">
+            <el-input id="multi-relay-current-key" :model-value="viewedCredential" readonly />
+            <el-button @click="copy">{{ viewedCopied ? 'Copied' : 'Copy' }}</el-button>
+          </div>
+        </template>
+      </div>
+      <form id="multi-relay-action" v-else-if="selected" @submit.prevent="applyAction">
         <template v-if="action === 'edit'">
           <div class="edit-field">
             <label for="multi-relay-edit-name">Target name</label>
@@ -91,8 +103,11 @@
         <p v-if="selected.source === 'file'">This change is saved on this relay and overrides the original entry in relay.json.</p>
       </form>
       <template #footer>
-        <el-button :disabled="busy" @click="showAction = false">Cancel</el-button>
+        <el-button :disabled="busy" @click="showAction = false">
+          {{ action === 'view' ? 'Close' : 'Cancel' }}
+        </el-button>
         <el-button
+          v-if="action !== 'view'"
           :type="action === 'delete' ? 'danger' : 'primary'"
           native-type="submit"
           form="multi-relay-action"
@@ -107,7 +122,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { multiRelay, type RelayTarget, type RelayTargets } from '../api/multiRelay'
 
 const data = ref<RelayTargets>()
@@ -120,12 +135,18 @@ const loading = ref(false)
 const busy = ref(false)
 const copied = ref(false)
 const error = ref('')
-const action = ref<'edit' | 'delete'>('edit')
+const actionTitles = { view: 'Current credential', edit: 'Edit target', delete: 'Delete target' }
+type TargetAction = keyof typeof actionTitles
+const action = ref<TargetAction>('edit')
 const showAction = ref(false)
 const selected = ref<RelayTarget>()
 const editedName = ref('')
 const editedKey = ref('')
 const actionError = ref('')
+const viewedCredential = ref('')
+const viewedCopied = ref(false)
+const loadingCredential = ref(false)
+let credentialRequest: AbortController | undefined
 const targetPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const keyPattern = /^[0-9a-f]{64}$/
 const canEdit = computed(() =>
@@ -181,15 +202,44 @@ async function saveCredential() {
   }
 }
 
-function openAction(kind: 'edit' | 'delete', target: RelayTarget) {
+function openAction(kind: TargetAction, target: RelayTarget) {
   closeAction()
   action.value = kind
   selected.value = target
   editedName.value = target.name
   showAction.value = true
+  if (kind === 'view') void loadCredential(target.name)
+}
+
+async function loadCredential(target: string) {
+  const request = new AbortController()
+  credentialRequest = request
+  loadingCredential.value = true
+  try {
+    const result = await multiRelay.credential(target, request.signal)
+    if (!request.signal.aborted) viewedCredential.value = result.credential
+  } catch (e) {
+    if (!request.signal.aborted) {
+      actionError.value = e instanceof Error ? e.message : 'Could not load credential'
+    }
+  } finally {
+    if (credentialRequest === request) {
+      credentialRequest = undefined
+      loadingCredential.value = false
+    }
+  }
+}
+
+function clearViewedCredential() {
+  credentialRequest?.abort()
+  credentialRequest = undefined
+  viewedCredential.value = ''
+  viewedCopied.value = false
+  loadingCredential.value = false
 }
 
 function closeAction() {
+  clearViewedCredential()
   selected.value = undefined
   editedName.value = ''
   editedKey.value = ''
@@ -198,7 +248,7 @@ function closeAction() {
 
 async function applyAction() {
   const target = selected.value
-  if (!target || busy.value || (action.value === 'edit' && !canEdit.value)) return
+  if (!target || busy.value || action.value === 'view' || (action.value === 'edit' && !canEdit.value)) return
   busy.value = true
   actionError.value = ''
   try {
@@ -219,16 +269,22 @@ async function applyAction() {
 }
 
 async function copy() {
-  if (!created.value) return
+  const dialog = showAction.value && action.value === 'view'
+  const credential = dialog ? viewedCredential.value : created.value?.credential
+  if (!credential) return
   try {
-    await navigator.clipboard.writeText(created.value.credential)
-    copied.value = true
+    await navigator.clipboard.writeText(credential)
+    if (dialog && viewedCredential.value === credential) viewedCopied.value = true
+    if (!dialog) copied.value = true
   } catch {
-    error.value = 'Clipboard unavailable. Select the credential and copy it manually.'
+    const message = 'Clipboard unavailable. Select the credential and copy it manually.'
+    if (dialog && viewedCredential.value === credential) actionError.value = message
+    if (!dialog) error.value = message
   }
 }
 
 onMounted(refresh)
+onBeforeUnmount(clearViewedCredential)
 </script>
 
 <style scoped>

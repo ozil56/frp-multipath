@@ -40,6 +40,8 @@ function change(path: string, method: string, body?: { name: string; credential?
 
 export const multiRelay = {
   list: async (): Promise<RelayTargets> => (await request(endpoint)).json(),
+  credential: async (name: string, signal: AbortSignal): Promise<Credential> =>
+    (await request(targetPath(name), { cache: 'no-store', signal })).json(),
   create: async (name: string): Promise<Credential> => (await change(endpoint, 'POST', { name })).json(),
   addExisting: async (name: string, credential: string) => {
     await change(endpoint + '/import', 'POST', { name, credential })

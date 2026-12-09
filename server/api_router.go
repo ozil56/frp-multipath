@@ -40,7 +40,15 @@ func (svr *Service) registerRouteHandlers(helper *httppkg.RouterRegisterHelper) 
 	if svr.multiRelay != nil {
 		subRouter.Handle("/api/multi-relay", svr.multiRelay).Methods(http.MethodGet, http.MethodPost)
 		subRouter.Handle("/api/multi-relay/import", svr.multiRelay).Methods(http.MethodPost)
-		subRouter.Handle("/api/multi-relay/targets/{name}", svr.multiRelay).Methods(http.MethodPatch, http.MethodDelete)
+		targetPath := "/api/multi-relay/targets/{name}"
+		subRouter.Handle(targetPath, svr.multiRelay).Methods(http.MethodPatch, http.MethodDelete)
+		subRouter.HandleFunc(targetPath, func(w http.ResponseWriter, r *http.Request) {
+			if svr.cfg.WebServer.User == "" || svr.cfg.WebServer.Password == "" {
+				http.Error(w, "Set a Dashboard username and password to view credentials", http.StatusForbidden)
+				return
+			}
+			svr.multiRelay.ServeHTTP(w, r)
+		}).Methods(http.MethodGet)
 	}
 
 	// apis

@@ -61,6 +61,30 @@ func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 		listener.Dashboard().ServeHTTP(w, r)
 		return w
 	}
+	readCredential := func(listener *RelayListener, name, want string) {
+		t.Helper()
+		w := send(listener, http.MethodGet, "/targets/"+name, nil)
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("credential response can be cached")
+		}
+		if want == "" {
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("lookup of missing target returned HTTP %d", w.Code)
+			}
+			return
+		}
+		if w.Code != http.StatusOK {
+			t.Fatalf("credential lookup returned HTTP %d", w.Code)
+		}
+		var got managedTarget
+		requireOK(t, json.Unmarshal(w.Body.Bytes(), &got))
+		if got.Name != name || got.Credential != want {
+			t.Fatal("lookup returned the wrong credential")
+		}
+	}
+	readCredential(first, static.Name, static.Credential)
+	readCredential(second, "saved-before-upgrade", previousKey)
+	readCredential(first, "unknown", "")
 	w := send(first, http.MethodPost, "", map[string]string{"name": "new-pc"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("create returned HTTP %d", w.Code)
@@ -114,11 +138,15 @@ func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 	edit(second, issued.Name, managedTarget{Name: static.Name}, http.StatusConflict)
 	edit(second, issued.Name, managedTarget{Name: issued.Name, Credential: static.Credential}, http.StatusConflict)
 	edit(second, issued.Name, wrong, http.StatusNoContent)
+	readCredential(second, issued.Name, wrong.Credential)
+	readCredential(first, issued.Name, issued.Credential)
 	until(t, func() bool { return len(newBack.Ready()) == 2 && len(newFront.Ready()) == 2 })
 	checkDelivery(t, newFront, newReceive, 2, true)
 	checkDelivery(t, oldFront, oldReceive, 4, false)
 
 	edit(first, static.Name, managedTarget{Name: "renamed"}, http.StatusNoContent)
+	readCredential(first, "renamed", static.Credential)
+	readCredential(first, static.Name, "")
 	until(t, func() bool { return len(oldBack.Ready()) == 2 && len(oldFront.Ready()) == 2 })
 	renamedBack, renamedReceive := endpoint("renamed", "backend", static.Credential)
 	renamedFront, _ := endpoint("renamed", "ingress", static.Credential)
@@ -128,6 +156,7 @@ func TestManagementCreatesAndImportsLocalTarget(t *testing.T) {
 	until(t, func() bool { return len(renamedBack.Ready()) == 0 && len(renamedFront.Ready()) == 0 })
 	remove(first, "renamed", http.StatusNotFound)
 	remove(second, static.Name, http.StatusNoContent)
+	readCredential(second, static.Name, "")
 	until(t, func() bool { return len(oldBack.Ready()) == 0 && len(oldFront.Ready()) == 0 })
 
 	for _, file := range []string{config, secondConfig} {

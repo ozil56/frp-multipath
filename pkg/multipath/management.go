@@ -364,8 +364,20 @@ func writeManagementJSON(w http.ResponseWriter, value any) {
 
 func (m *relayManagement) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method == http.MethodGet && r.URL.Path == managementAPI {
-		writeManagementJSON(w, m.view())
+	if r.Method == http.MethodGet {
+		if r.URL.Path == managementAPI {
+			writeManagementJSON(w, m.view())
+			return
+		}
+		name, ok := strings.CutPrefix(r.URL.Path, managementAPI+"/targets/")
+		if ok && targetName.MatchString(name) {
+			if credential := m.active.Load().credentials[name]; credential != "" {
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				writeManagementJSON(w, managedTarget{Name: name, Credential: credential})
+				return
+			}
+		}
+		http.NotFound(w, r)
 		return
 	}
 	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
