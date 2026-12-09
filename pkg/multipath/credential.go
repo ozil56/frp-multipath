@@ -11,6 +11,8 @@ import (
 
 const keyALPN = "frp-rdp-multipath/2"
 const keyTCPALPN = "frp-rdp-multipath-tcp/2"
+const visitALPN = "frp-rdp-multipath/3"
+const visitTCPALPN = "frp-rdp-multipath-tcp/3"
 const proofLabel = "EXPORTER-FRP-RDP-MULTIPATH-V2"
 
 var targetName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -39,7 +41,7 @@ func credentialProof(state tls.ConnectionState, header []byte, secret string) ([
 	return mac.Sum(nil), nil
 }
 
-func sendPathHello(w io.Writer, state tls.ConnectionState, credential *endpointCredential) error {
+func sendPathHello(w io.Writer, state tls.ConnectionState, credential *endpointCredential, visit visitID) error {
 	if credential == nil {
 		_, err := io.WriteString(w, pathHello)
 		return err
@@ -49,6 +51,9 @@ func sendPathHello(w io.Writer, state tls.ConnectionState, credential *endpointC
 		role = 1
 	}
 	header := append([]byte{role, byte(len(credential.name))}, credential.name...)
+	if visitProtocol(state.NegotiatedProtocol) {
+		header = append(header, visit[:]...)
+	}
 	proof, err := credentialProof(state, header, credential.secret)
 	if err != nil {
 		return err
@@ -57,39 +62,51 @@ func sendPathHello(w io.Writer, state tls.ConnectionState, credential *endpointC
 	return err
 }
 
-func authenticatePath(r io.Reader, state tls.ConnectionState, credentials map[string]string) (string, error) {
-	if state.NegotiatedProtocol != keyALPN && state.NegotiatedProtocol != keyTCPALPN {
+func authenticatePath(r io.Reader, state tls.ConnectionState, credentials map[string]string) (string, visitID, error) {
+	var visit visitID
+	withVisit := visitProtocol(state.NegotiatedProtocol)
+	if state.NegotiatedProtocol != keyALPN && state.NegotiatedProtocol != keyTCPALPN && !withVisit {
 		if len(state.PeerCertificates) == 0 {
-			return "", errors.New("multipath certificate unavailable")
+			return "", visit, errors.New("multipath certificate unavailable")
 		}
 		if err := expectMarker(r, pathHello); err != nil {
-			return "", err
+			return "", visit, err
 		}
-		return legacySlot(state.PeerCertificates[0]), nil
+		return legacySlot(state.PeerCertificates[0]), visit, nil
 	}
 	var prefix [2]byte
 	if _, err := io.ReadFull(r, prefix[:]); err != nil {
-		return "", err
+		return "", visit, err
 	}
-	if prefix[0] > 1 || prefix[1] == 0 || prefix[1] > 64 {
-		return "", errors.New("invalid multipath registration")
+	if prefix[0] > 1 || prefix[1] == 0 || prefix[1] > 64 || (withVisit && prefix[0] != 0) {
+		return "", visit, errors.New("invalid multipath registration")
 	}
-	payload := make([]byte, int(prefix[1])+sha256.Size)
+	signed := int(prefix[1])
+	if withVisit {
+		signed += len(visit)
+	}
+	payload := make([]byte, signed+sha256.Size)
 	if _, err := io.ReadFull(r, payload); err != nil {
-		return "", err
+		return "", visit, err
 	}
 	name := string(payload[:prefix[1]])
 	secret := credentials[name]
 	if secret == "" {
-		return "", errors.New("multipath authentication failed")
+		return "", visit, errors.New("multipath authentication failed")
 	}
-	expected, err := credentialProof(state, append(prefix[:], payload[:prefix[1]]...), secret)
-	if err != nil || !hmac.Equal(expected, payload[prefix[1]:]) {
-		return "", errors.New("multipath authentication failed")
+	expected, err := credentialProof(state, append(prefix[:], payload[:signed]...), secret)
+	if err != nil || !hmac.Equal(expected, payload[signed:]) {
+		return "", visit, errors.New("multipath authentication failed")
+	}
+	if withVisit {
+		copy(visit[:], payload[prefix[1]:signed])
+		if visit == (visitID{}) {
+			return "", visit, errors.New("invalid multipath visit")
+		}
 	}
 	role := "ingress"
 	if prefix[0] == 1 {
 		role = "backend"
 	}
-	return credentialSlot(name, role), nil
+	return credentialSlot(name, role), visit, nil
 }

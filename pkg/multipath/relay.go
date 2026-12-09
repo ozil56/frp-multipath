@@ -205,16 +205,16 @@ func prepareRelay(cfg ServerConfig) (ServerConfig, *tls.Config, error) {
 	}
 	switch {
 	case !legacy:
-		tc.NextProtos = []string{keyALPN}
+		tc.NextProtos = []string{visitALPN, keyALPN}
 		return cfg, tc, nil
 	case len(cfg.credentials) > 0:
-		tc.NextProtos = []string{keyALPN, alpn}
+		tc.NextProtos = []string{visitALPN, keyALPN, alpn}
 		tc.ClientAuth = tls.VerifyClientCertIfGiven
 	default:
 		tc.ClientAuth = tls.RequireAndVerifyClientCert
 	}
 	tc.VerifyConnection = func(state tls.ConnectionState) error {
-		if state.NegotiatedProtocol == keyALPN || state.NegotiatedProtocol == keyTCPALPN {
+		if state.NegotiatedProtocol == keyALPN || state.NegotiatedProtocol == keyTCPALPN || visitProtocol(state.NegotiatedProtocol) {
 			return nil
 		}
 		if len(state.VerifiedChains) == 0 || len(state.PeerCertificates) == 0 {
@@ -241,8 +241,9 @@ func CheckServerConfig(path string) error {
 }
 
 type relayPeer struct {
-	conn   *quic.Conn
-	stream *quic.Stream
+	conn    *quic.Conn
+	stream  *quic.Stream
+	partner *relayPeer // protected by pairRegistry.mu
 }
 
 type pairRegistry struct {
@@ -279,6 +280,7 @@ func Listen(ctx context.Context, path string) (*RelayListener, error) {
 		return nil, err
 	}
 	initial := makeRelaySnapshot(tc, cfg.partners, cfg.credentials)
+	initial.retainLeases(&relaySnapshot{})
 	current := func() *relaySnapshot { return initial }
 	var admin *relayManagement
 	if cfg.Management != nil {
@@ -342,26 +344,49 @@ func (r *pairRegistry) register(runCtx context.Context, conn *quic.Conn) {
 	}
 	stream.SetReadDeadline(time.Now().Add(5 * time.Second))
 	snapshot := r.current()
-	slot, err := authenticatePath(stream, conn.ConnectionState().TLS, snapshot.credentials)
+	slot, visit, err := authenticatePath(stream, conn.ConnectionState().TLS, snapshot.credentials)
 	if err != nil || snapshot.partners[slot] == "" {
 		return
 	}
 	stream.SetReadDeadline(time.Time{})
-	me := &relayPeer{conn, stream}
+	me := &relayPeer{conn: conn, stream: stream}
 	role := snapshot.role(slot)
+	visitCtx, releaseVisit, admitted := role.admitVisit(visit)
+	if !admitted {
+		conn.CloseWithError(supersededCode, errVisitSuperseded.Error())
+		return
+	}
+	defer releaseVisit()
+	stopVisit := context.AfterFunc(visitCtx, func() { conn.CloseWithError(supersededCode, errVisitSuperseded.Error()) })
+	defer stopVisit()
 	onRevoke := role.onRevoke(func() { conn.CloseWithError(0, "target changed") })
 	defer onRevoke()
+	opposite := snapshot.role(snapshot.partners[slot])
 	r.mu.Lock()
-	if role.revoked() || r.waiting[role] != nil {
+	obsolete := r.waiting[role]
+	if role.revoked() || visitCtx.Err() != nil || (obsolete != nil && visit == (visitID{})) {
 		r.mu.Unlock()
 		return
 	}
+	var formerPartner *relayPeer
+	if obsolete != nil {
+		formerPartner = obsolete.partner
+		if formerPartner != nil && r.waiting[opposite] == formerPartner {
+			delete(r.waiting, opposite)
+		}
+	}
 	r.waiting[role] = me
-	opposite := snapshot.role(snapshot.partners[slot])
 	other := r.waiting[opposite]
+	if other != nil {
+		me.partner, other.partner = other, me
+	}
 	r.mu.Unlock()
-	// Only the second arrival observes a complete pair. An existing role remains
-	// reserved until its connection ends, including while the pair is active.
+	if obsolete != nil {
+		obsolete.conn.CloseWithError(0, "path replaced")
+	}
+	if formerPartner != nil {
+		formerPartner.conn.CloseWithError(0, "peer replaced")
+	}
 	if other != nil {
 		go bridgePair(me, other)
 	}
@@ -369,9 +394,11 @@ func (r *pairRegistry) register(runCtx context.Context, conn *quic.Conn) {
 	r.mu.Lock()
 	var partner *relayPeer
 	if r.waiting[role] == me {
-		partner = r.waiting[opposite]
 		delete(r.waiting, role)
-		delete(r.waiting, opposite)
+		if me.partner != nil && r.waiting[opposite] == me.partner {
+			partner = me.partner
+			delete(r.waiting, opposite)
+		}
 	}
 	r.mu.Unlock()
 	if partner != nil {

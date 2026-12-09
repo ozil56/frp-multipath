@@ -151,6 +151,7 @@ func (e *endpoint) listen(addr string, svc byte) error {
 				c.Close()
 				continue
 			}
+			e.admitLocalVisit()
 			f := e.newStream(id, svc)
 			e.updateDemand(time.Now())
 			e.mu.Unlock()

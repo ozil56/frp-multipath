@@ -4,7 +4,7 @@
 
 ## 生成三端配置
 
-在 [v2.4.3](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.3) 下载 `FRP-Multipath-2.4.3.zip` 并解压。可以在 [frps 管理页](multi-relay-management.md) 生成共享密钥，再按下文手工配置。需要一次生成三端配置时，将包根目录的 `deployment.example.json` 复制为 `deployment.json`，把中继地址和目标换成自己的，再用 PowerShell 从解压目录运行以下命令。输出目录应尚不存在。
+在 [v2.4.4](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.4) 下载 `FRP-Multipath-2.4.4.zip` 并解压。可以在 [frps 管理页](multi-relay-management.md) 生成共享密钥，再按下文手工配置。需要一次生成三端配置时，将包根目录的 `deployment.example.json` 复制为 `deployment.json`，把中继地址和目标换成自己的，再用 PowerShell 从解压目录运行以下命令。输出目录应尚不存在。
 
 ```powershell
 $p = Start-Process .\windows-frpc\frpc.exe -ArgumentList 'init -spec deployment.json -out private-profiles' -Wait -PassThru
@@ -69,3 +69,5 @@ credential = "REPLACE_DESKTOP"
 3. 打开「连接状态」，在上方选择本机转发目标。下方显示它的中继分支、公网传输和状态。指定显示名称时，该中继的 TCP 和 QUIC / UDP 两条分支使用同一个名称。留空时显示分支的 `IP:PORT`。没有本地会话时显示「待命」。
 
 关闭窗口会将面板隐藏到托盘。需要终止便携运行的程序时，从托盘菜单选择「退出」。
+
+在另一台访问机连接同一个目标时，新通过认证的访问可接管目标。被接管的访问端会释放当前分支并显示「已被其他访问端接管」。重新打开本机转发连接即可发起一次新的访问。

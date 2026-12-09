@@ -97,6 +97,8 @@ func (t panelTarget) summary(stale bool) string {
 		return "无分支"
 	case t.Phase == "idle":
 		return "待命"
+	case t.Phase == "superseded":
+		return "已被其他访问端接管"
 	default:
 		return fmt.Sprintf("%d / %d 条分支就绪", t.readyCount(), len(t.Paths))
 	}
@@ -119,6 +121,8 @@ func (p *endpointPanel) renderBranches(index int) {
 				state = "历史快照"
 			case t.Phase == "idle":
 				state = "待命"
+			case t.Phase == "superseded":
+				state = "已被接管"
 			case v.Ready:
 				state = "已就绪"
 			case v.WaitingForPeer:

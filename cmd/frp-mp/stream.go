@@ -14,11 +14,12 @@ const (
 )
 
 type stream struct {
-	granted uint64 // protected by ep.mu
-	ep      *endpoint
-	id      uint64
-	service byte
-	in      chan packet
+	granted    uint64 // protected by ep.mu
+	ep         *endpoint
+	id         uint64
+	service    byte
+	in         chan packet
+	superseded chan struct{}
 }
 type record struct {
 	end   uint64
@@ -78,7 +79,7 @@ func writeLocal(c net.Conn, input <-chan packet, result chan<- writeResult, done
 }
 
 func (e *endpoint) newStream(id uint64, svc byte) *stream {
-	f := &stream{ep: e, id: id, service: svc, in: make(chan packet, 128)}
+	f := &stream{ep: e, id: id, service: svc, in: make(chan packet, 128), superseded: make(chan struct{})}
 	e.tcp[id] = f
 	return f
 }
@@ -202,6 +203,9 @@ func (f *stream) run(c net.Conn) {
 		}
 		select {
 		case <-e.ctx.Done():
+			return
+		case <-f.superseded:
+			peerReset = true
 			return
 		case writer <- next:
 			delete(reorder, scheduled)

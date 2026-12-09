@@ -59,6 +59,8 @@ type ClientConfig struct {
 	KeyFile                  string  `json:"keyFile"`
 	Target, Role, Credential string
 	CAPEM                    string
+	// OnSuperseded is called when a later visit has replaced this access attempt.
+	OnSuperseded func()
 }
 
 func loadTLS(caFile, certFile, keyFile string) (*tls.Config, error) {
@@ -164,6 +166,8 @@ type Client struct {
 	receive      func([]byte, bool, string)
 	startOnce    sync.Once
 	requested    atomic.Bool
+	superseded   atomic.Bool
+	onSuperseded func()
 	demandChange chan struct{}
 }
 
@@ -179,7 +183,7 @@ func NewPathClient(cfg ClientConfig, receive func([]byte, bool, string)) (*Clien
 		return nil, errors.New("relays and receive callback required")
 	}
 	var credential *endpointCredential
-	tcpProtocol := tcpALPN
+	tcpProtocols := []string{tcpALPN}
 	if cfg.Credential != "" {
 		if err := ValidateCredential(cfg.Target, cfg.Credential); err != nil {
 			return nil, err
@@ -191,7 +195,7 @@ func NewPathClient(cfg ClientConfig, receive func([]byte, bool, string)) (*Clien
 			return nil, errors.New("mixed multipath credentials")
 		}
 		credential = &endpointCredential{cfg.Target, cfg.Role, cfg.Credential}
-		tcpProtocol = keyTCPALPN
+		tcpProtocols = []string{keyTCPALPN}
 	} else if cfg.CertFile == "" || cfg.KeyFile == "" || cfg.CAFile == "" {
 		return nil, errors.New("multipath credential required")
 	}
@@ -209,10 +213,14 @@ func NewPathClient(cfg ClientConfig, receive func([]byte, bool, string)) (*Clien
 	}
 	if credential != nil {
 		base.NextProtos = []string{keyALPN}
+		if cfg.Role == "ingress" {
+			base.NextProtos = []string{visitALPN, keyALPN}
+			tcpProtocols = []string{visitTCPALPN, keyTCPALPN}
+		}
 	}
 	names := make(map[string]bool)
 	addresses := make(map[string]bool)
-	c := &Client{receive: receive, demandChange: make(chan struct{}, 1)}
+	c := &Client{receive: receive, onSuperseded: cfg.OnSuperseded, demandChange: make(chan struct{}, 1)}
 	var derivedTrust *x509.CertPool
 	for _, r := range cfg.Relays {
 		r, err := r.Normalize()
@@ -252,7 +260,7 @@ func NewPathClient(cfg ClientConfig, receive func([]byte, bool, string)) (*Clien
 			}
 			names[tcpName], addresses[key] = true, true
 			duplicate := t.Clone()
-			duplicate.NextProtos = []string{tcpProtocol}
+			duplicate.NextProtos = tcpProtocols
 			c.paths = append(c.paths, &clientPath{relay: r, tlsConfig: duplicate, credential: credential, name: tcpName, protocol: "tcp", backend: cfg.Role == "backend"})
 		}
 	}
@@ -260,11 +268,31 @@ func NewPathClient(cfg ClientConfig, receive func([]byte, bool, string)) (*Clien
 }
 
 func (c *Client) Start(ctx context.Context) {
-	c.startOnce.Do(func() {
-		for _, p := range c.paths {
-			go p.run(ctx, func(b []byte, d bool) { c.receive(b, d, p.name) })
+	c.startOnce.Do(func() { go c.runPaths(ctx) })
+}
+
+func (c *Client) runPaths(ctx context.Context) {
+	run, cancel := context.WithCancel(ctx)
+	defer cancel()
+	visit := newVisitID()
+	var supersede sync.Once
+	displaced := func() {
+		if run.Err() != nil {
+			return
 		}
-	})
+		supersede.Do(func() {
+			c.superseded.Store(true)
+			cancel()
+			if c.onSuperseded != nil {
+				c.onSuperseded()
+			}
+		})
+	}
+	var workers sync.WaitGroup
+	for _, p := range c.paths {
+		workers.Go(func() { p.run(run, visit, displaced, func(b []byte, d bool) { c.receive(b, d, p.name) }) })
+	}
+	workers.Wait()
 }
 
 // StartOnDemand starts an idle controller. It runs at most one group of dialers
@@ -276,6 +304,22 @@ func (c *Client) SetDemand(active bool) {
 	if c.requested.Swap(active) == active {
 		return
 	}
+	c.signalDemand()
+}
+
+// RearmAccess starts a fresh attempt after displacement. Call it for new
+// local sessions only, never for traffic or redials from a displaced session.
+func (c *Client) RearmAccess() bool {
+	if !c.superseded.CompareAndSwap(true, false) {
+		return false
+	}
+	c.signalDemand()
+	return true
+}
+
+func (c *Client) Superseded() bool { return c.superseded.Load() }
+
+func (c *Client) signalDemand() {
 	select {
 	case c.demandChange <- struct{}{}:
 	default:
@@ -285,7 +329,7 @@ func (c *Client) runDemand(ctx context.Context) {
 	var cancel context.CancelFunc
 	var stopped <-chan struct{}
 	for {
-		if c.requested.Load() {
+		if c.requested.Load() && !c.superseded.Load() {
 			if stopped == nil && ctx.Err() == nil {
 				run, end := context.WithCancel(ctx)
 				cancel = end
@@ -293,11 +337,7 @@ func (c *Client) runDemand(ctx context.Context) {
 				stopped = done
 				go func() {
 					defer close(done)
-					var workers sync.WaitGroup
-					for _, p := range c.paths {
-						workers.Go(func() { p.run(run, func(b []byte, d bool) { c.receive(b, d, p.name) }) })
-					}
-					workers.Wait()
+					c.runPaths(run)
 				}()
 			}
 		} else if cancel != nil {
@@ -390,14 +430,14 @@ func (c *Client) Broadcast(payload []byte, datagram bool) int {
 	return queued
 }
 
-func (p *clientPath) run(ctx context.Context, receive func([]byte, bool)) {
+func (p *clientPath) run(ctx context.Context, visit visitID, supersede func(), receive func([]byte, bool)) {
 	delay := 500 * time.Millisecond
 	for ctx.Err() == nil {
 		var joined bool
 		if p.protocol == "tcp" {
-			joined = p.joinTCP(ctx, receive)
+			joined = p.joinTCP(ctx, visit, supersede, receive)
 		} else {
-			joined = p.join(ctx, receive)
+			joined = p.join(ctx, visit, supersede, receive)
 		}
 		if joined {
 			delay = 500 * time.Millisecond
@@ -412,7 +452,7 @@ func (p *clientPath) run(ctx context.Context, receive func([]byte, bool)) {
 	}
 }
 
-func (p *clientPath) join(ctx context.Context, receive func([]byte, bool)) bool {
+func (p *clientPath) join(ctx context.Context, visit visitID, supersede func(), receive func([]byte, bool)) bool {
 	conn, err := quic.DialAddr(ctx, p.relay.Address, p.tlsConfig, quicConfig())
 	failed := func(stage string, err error) bool {
 		p.lastDialError.Store(&pathEvent{time.Now().UTC(), stage + ": " + err.Error()})
@@ -420,6 +460,14 @@ func (p *clientPath) join(ctx context.Context, receive func([]byte, bool)) bool 
 	}
 	if err != nil {
 		return failed("dial", err)
+	}
+	withVisit := visitProtocol(conn.ConnectionState().TLS.NegotiatedProtocol)
+	checkDisplaced := func(err error) {
+		var appError *quic.ApplicationError
+		if withVisit && (errors.Is(err, errVisitSuperseded) ||
+			(errors.As(err, &appError) && appError.Remote && appError.ErrorCode == supersededCode)) {
+			supersede()
+		}
 	}
 	stop := context.AfterFunc(ctx, func() { conn.CloseWithError(0, "endpoint stopped") })
 	defer stop()
@@ -431,16 +479,17 @@ func (p *clientPath) join(ctx context.Context, receive func([]byte, bool)) bool 
 	if err != nil {
 		return failed("open", err)
 	}
-	if err = sendPathHello(stream, conn.ConnectionState().TLS, p.credential); err != nil {
+	if err = sendPathHello(stream, conn.ConnectionState().TLS, p.credential, visit); err != nil {
 		return failed("hello", err)
 	}
 	remote := conn.RemoteAddr().String()
 	p.remoteEndpoint.Store(&remote)
 	defer p.remoteEndpoint.Store(nil)
 	p.waiting.Store(true)
-	err = expectMarker(stream, pairReady)
+	err = expectPair(stream)
 	p.waiting.Store(false)
 	if err != nil {
+		checkDisplaced(err)
 		return failed("pair", err)
 	}
 	q := &pathQueues{reliable: make(chan []byte, 128), datagrams: make(chan pendingDatagram, 128)}
@@ -507,6 +556,8 @@ func (p *clientPath) join(ctx context.Context, receive func([]byte, bool)) bool 
 		}
 	})
 	reason := <-ended
+	checkDisplaced(reason)
+	checkDisplaced(context.Cause(conn.Context()))
 	p.lastDisconnect.Store(&pathEvent{time.Now().UTC(), reason.Error()})
 	p.active.Store(nil)
 	cancel()

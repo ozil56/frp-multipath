@@ -20,11 +20,39 @@ type queuedDatagram struct {
 
 type endpointDemand struct {
 	set      func(bool)
+	rearm    func() bool
+	taken    func() bool
 	active   bool
 	until    time.Time
 	packets  []queuedDatagram
 	bytes    int
 	flushing bool
+}
+
+func (e *endpoint) admitLocalVisit() {
+	if e.demand.rearm != nil && e.demand.rearm() {
+		e.closeSupersededStreams()
+	}
+}
+
+func (e *endpoint) onSuperseded() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.demand.taken != nil && e.demand.taken() {
+		e.closeSupersededStreams()
+	}
+}
+
+func (e *endpoint) closeSupersededStreams() {
+	for _, f := range e.tcp {
+		select {
+		case <-f.superseded:
+		default:
+			close(f.superseded)
+		}
+	}
+	e.demand.packets = nil
+	e.demand.bytes = 0
 }
 
 // TCP lifetime is tracked independently of traffic. UDP activity and the
@@ -55,6 +83,9 @@ func (e *endpoint) phase() string {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.demand.taken != nil && e.demand.taken() {
+		return "superseded"
+	}
 	if !e.demand.active {
 		return "idle"
 	}

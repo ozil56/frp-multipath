@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"time"
 )
@@ -52,9 +53,12 @@ func makeRelaySnapshot(base *tls.Config, partners, credentials map[string]string
 	tc := base.Clone()
 	tc.NextProtos = nil
 	for _, protocol := range base.NextProtos {
-		if protocol == keyALPN {
+		switch protocol {
+		case visitALPN:
+			tc.NextProtos = append(tc.NextProtos, visitTCPALPN)
+		case keyALPN:
 			tc.NextProtos = append(tc.NextProtos, keyTCPALPN)
-		} else {
+		default:
 			tc.NextProtos = append(tc.NextProtos, tcpALPN)
 		}
 	}
@@ -63,6 +67,7 @@ func makeRelaySnapshot(base *tls.Config, partners, credentials map[string]string
 
 func startTCPRelay(ctx context.Context, addr string, base *tls.Config, partners, credentials map[string]string) (net.Listener, error) {
 	snapshot := makeRelaySnapshot(base, partners, credentials)
+	snapshot.retainLeases(&relaySnapshot{})
 	return startTCPRelayWithState(ctx, addr, func() *relaySnapshot { return snapshot }, false)
 }
 
@@ -116,22 +121,31 @@ func (r *tcpRegistry) serve(ctx context.Context, c *tls.Conn, snapshot *relaySna
 		return
 	}
 	state := c.ConnectionState()
-	if state.NegotiatedProtocol != tcpALPN && state.NegotiatedProtocol != keyTCPALPN {
+	if state.NegotiatedProtocol != tcpALPN && state.NegotiatedProtocol != keyTCPALPN && state.NegotiatedProtocol != visitTCPALPN {
 		return
 	}
-	slot, err := authenticatePath(c, state, snapshot.credentials)
+	slot, visit, err := authenticatePath(c, state, snapshot.credentials)
 	if err != nil || snapshot.partners[slot] == "" {
 		return
 	}
 	c.SetDeadline(time.Time{})
 	role := snapshot.role(slot)
+	visitCtx, releaseVisit, admitted := role.admitVisit(visit)
+	if !admitted {
+		c.SetWriteDeadline(time.Now().Add(time.Second))
+		_, _ = io.WriteString(c, supersededMarker)
+		return
+	}
+	defer releaseVisit()
+	stopVisit := context.AfterFunc(visitCtx, me.abort)
+	defer stopVisit()
 	me.identity = role
 	opposite := snapshot.role(snapshot.partners[slot])
 	onRevoke := role.onRevoke(me.abort)
 	defer onRevoke()
 	var obsolete, formerPartner *tcpPeer
 	r.mu.Lock()
-	if role.revoked() {
+	if role.revoked() || visitCtx.Err() != nil {
 		r.mu.Unlock()
 		return
 	}
@@ -213,7 +227,7 @@ func (w progressWriter) Write(data []byte) (int, error) {
 	return w.conn.Write(data)
 }
 
-func (p *clientPath) joinTCP(ctx context.Context, receive func([]byte, bool)) bool {
+func (p *clientPath) joinTCP(ctx context.Context, visit visitID, supersede func(), receive func([]byte, bool)) bool {
 	fail := func(stage string, err error) bool {
 		p.lastDialError.Store(&pathEvent{time.Now().UTC(), stage + ": " + err.Error()})
 		return false
@@ -231,10 +245,11 @@ func (p *clientPath) joinTCP(ctx context.Context, receive func([]byte, bool)) bo
 	if err = c.HandshakeContext(ctx); err != nil {
 		return fail("TCP TLS", err)
 	}
-	if c.ConnectionState().NegotiatedProtocol != p.tlsConfig.NextProtos[0] {
+	protocol := c.ConnectionState().NegotiatedProtocol
+	if !slices.Contains(p.tlsConfig.NextProtos, protocol) {
 		return fail("TCP TLS", errors.New("unexpected ALPN"))
 	}
-	if err = sendPathHello(c, c.ConnectionState(), p.credential); err != nil {
+	if err = sendPathHello(c, c.ConnectionState(), p.credential, visit); err != nil {
 		return fail("hello", err)
 	}
 	// A publisher waits for an on-demand visitor. Socket keepalive still
@@ -248,9 +263,12 @@ func (p *clientPath) joinTCP(ctx context.Context, receive func([]byte, bool)) bo
 	p.remoteEndpoint.Store(&remote)
 	defer p.remoteEndpoint.Store(nil)
 	p.waiting.Store(true)
-	err = expectMarker(c, pairReady)
+	err = expectPair(c)
 	p.waiting.Store(false)
 	if err != nil {
+		if visitProtocol(protocol) && errors.Is(err, errVisitSuperseded) {
+			supersede()
+		}
 		return fail("pair", err)
 	}
 	c.SetDeadline(time.Time{})

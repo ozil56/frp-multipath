@@ -35,6 +35,7 @@ type relaySnapshot struct {
 type targetLease struct {
 	context.Context
 	cancel context.CancelFunc
+	visits visitGate
 }
 
 type relayRole struct {

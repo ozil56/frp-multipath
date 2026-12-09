@@ -22,7 +22,7 @@ FRP Multipath 是基于 frp 的 TCP/UDP 多中继转发工具，最初为改善 
 
 ## 开始使用
 
-1. 下载并解压 [v2.4.3](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.3) 的 `FRP-Multipath-2.4.3.zip`。访问端和发布端支持 Windows x64，中继支持 Linux x64 和 Windows x64。
+1. 下载并解压 [v2.4.4](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.4) 的 `FRP-Multipath-2.4.4.zip`。访问端和发布端支持 Windows x64，中继支持 Linux x64 和 Windows x64。
 2. 在各中继上运行增强版 `frps`。分别在发布端和访问端的程序旁准备同名 TOML。发布端用 `frpc.exe` 和 `frpc.toml`，访问端用 `frpc-access.exe` 和 `frpc-access.toml`。每个端点只需一份 TOML，依次写入所有中继。
 3. 从解压后的目录直接运行两端程序。访问机上的应用连接 TOML 中配置的本机监听地址。示例 RDP 命令为 `mstsc /v:127.0.0.1:16388`。 [部署指南](doc/multipath-setup.md)
 
@@ -31,6 +31,8 @@ FRP Multipath 是基于 frp 的 TCP/UDP 多中继转发工具，最初为改善 
 - **连接设置**可以添加、修改和移除中继。选中一台中继，可填写显示名称及 QUIC / UDP、TCP / TLS 地址。同一个地址同时支持两种协议时，在两个地址框填相同的值。TCP / TLS 地址留空时只走 QUIC / UDP。点击「保存设置」写回当前 TOML。转发目标的名称、本机端口和密钥在 TOML 的 `[[targets]]` 中填写。
 - **连接状态**上方列出本机转发目标。点击某个目标，下方只列出该目标的分支，每行显示「中继」「公网传输」和「状态」。一个中继同时启用 TCP 和 UDP 时，会显示两条分支。两条共用设置的名称，名称留空时各自显示 `IP:PORT`。
 - **系统托盘**里的「FRP 多中继连接」可重新打开面板。关闭窗口时程序留在托盘。没有本机连接时，访问端显示「待命」，有 TCP 会话或 UDP 数据才连接中继。打开的 TCP 会话即使没有流量也会保持，最后一个会话结束后约 30 秒释放中继连接。
+
+同一个目标在不同访问端之间切换时，新发起并通过认证的访问会接管中继路径。原访问端显示「已被其他访问端接管」。如需切回，在原访问端重新打开本机转发连接即可。
 
 ## 认证与三端配置
 

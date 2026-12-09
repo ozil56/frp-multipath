@@ -56,6 +56,7 @@ func (e *endpoint) readIngressUDP(socket *net.UDPConn, svc byte) {
 		e.mu.Lock()
 		f := e.sources[id]
 		if f == nil && len(e.udp) < maxUDP && len(e.retired) < maxTombs {
+			e.admitLocalVisit()
 			f = e.newUDP(randomID(), svc)
 			f.source = id
 			f.addr = addr

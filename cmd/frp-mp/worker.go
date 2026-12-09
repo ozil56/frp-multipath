@@ -48,6 +48,7 @@ func prepareConfig(ctx context.Context, file string, c releaseConfig) ([]liveTar
 			seen[identity.DNSNames[0]] = true
 		}
 		ep := newEndpoint(ctx, t.Role == "backend", t.Local)
+		cc.OnSuperseded = ep.onSuperseded
 		client, err := multipath.NewPathClient(cc, ep.receiveFrom)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", t.Name, err)
@@ -58,6 +59,8 @@ func prepareConfig(ctx context.Context, file string, c releaseConfig) ([]liveTar
 		}
 		if !ep.backend {
 			ep.demand.set = client.SetDemand
+			ep.demand.rearm = client.RearmAccess
+			ep.demand.taken = client.Superseded
 		}
 		ep.send = client.Broadcast
 		ep.ready = func() bool { return len(client.Ready()) > 0 }
