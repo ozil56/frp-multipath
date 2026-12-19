@@ -22,9 +22,25 @@ FRP Multipath 是基于 frp 的 TCP/UDP 多中继转发工具，最初为改善 
 
 ## 开始使用
 
+### Windows
+
 1. 下载并解压 [v2.4.5](https://github.com/ozil56/frp-multipath/releases/tag/v2.4.5) 的 `FRP-Multipath-2.4.5.zip`。访问端和发布端支持 Windows x64，中继支持 Linux x64 和 Windows x64。
 2. 在各中继上运行增强版 `frps`。分别在发布端和访问端的程序旁准备同名 TOML。发布端用 `frpc.exe` 和 `frpc.toml`，访问端用 `frpc-access.exe` 和 `frpc-access.toml`。每个端点只需一份 TOML，依次写入所有中继。
 3. 从解压后的目录直接运行两端程序。访问机上的应用连接 TOML 中配置的本机监听地址。示例 RDP 命令为 `mstsc /v:127.0.0.1:16388`。 [部署指南](doc/multipath-setup.md)
+
+### macOS
+
+在 Mac 上[从源码构建](BUILD-MULTIPATH.txt) `frpc-access`，将访问端的 `frpc-access.toml` 放在程序旁。可以直接使用 Windows 访问端的 TOML。每个目标使用独立的本机端口，代理同时监听该端口的 TCP 和 UDP。
+
+```sh
+chmod 600 ./frpc-access.toml
+./frpc-access check && ./frpc-access start
+./frpc-access status
+```
+
+`start` 在当前用户的登录会话中启动或复用后台代理，输出各目标的本机监听地址。用你选择的客户端连接相应地址，例如 SSH 客户端连接 `127.0.0.1:10022`。关闭客户端或终端后代理继续监听。用 `./frpc-access stop` 停止后台代理。
+
+需要前台运行时，改用 `./frpc-access run`，按 Control+C 停止。[macOS 配置和使用示例](doc/multipath-setup.md#macos-访问端)
 
 ## Windows 访问端面板
 

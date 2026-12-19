@@ -121,15 +121,25 @@ func (g *generation) start(ctx context.Context) error {
 func workerLock(file string) (func(), error) {
 	return exclusiveLock(filepath.Join(filepath.Dir(file), "multipath-worker.lock"))
 }
-func runWorker(ctx context.Context, file string) error {
+
+type workerOptions struct {
+	reportStartup bool
+	background    bool
+}
+
+func runWorker(ctx context.Context, file string, opts workerOptions) error {
 	unlock, err := workerLock(file)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	return serveWorker(ctx, file)
+	return serveWorkerWithOptions(ctx, file, opts)
 }
 func serveWorker(ctx context.Context, file string) error {
+	return serveWorkerWithOptions(ctx, file, workerOptions{})
+}
+
+func serveWorkerWithOptions(ctx context.Context, file string, opts workerOptions) error {
 	var status atomic.Pointer[workerStatus]
 	closeStatus, err := serveStatus(ctx, file, func(w io.Writer) { status.Load().write(w) })
 	if err != nil {
@@ -223,13 +233,22 @@ func serveWorker(ctx context.Context, file string) error {
 			}
 		}
 		if previous := status.Load(); previous == nil || previous.generation != current || previous.err != nil || err != nil {
-			status.Store(&workerStatus{generation: current, err: err})
+			status.Store(&workerStatus{generation: current, err: err, background: opts.background})
 		}
 	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		update()
+		if opts.reportStartup && ctx.Err() == nil {
+			if err := status.Load().err; err != nil {
+				return err
+			}
+			for _, t := range current.targets {
+				reportTarget(t.config)
+			}
+			opts.reportStartup = false
+		}
 		select {
 		case <-ctx.Done():
 			return nil

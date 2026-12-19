@@ -17,5 +17,17 @@ Windows 访问端 frpc-access.exe 与发布端 frpc.exe 使用同一构建。程
     $env:GOOS='linux'
     go build -trimpath -ldflags='-s -w' -tags=frps -o frps ./cmd/frps
 
-普通 frpc 入口保留在 cmd/frpc。多路协议在 pkg/multipath，Windows 端点和托盘在 cmd/frp-mp。
+在 macOS 构建 TCP/UDP 访问端
+
+    CGO_ENABLED=0 go build -trimpath -o frpc-access ./cmd/frp-mp
+
+保留程序名 frpc-access，程序会在省略 role 时使用 ingress，并默认读取同目录的 frpc-access.toml。
+
+在 macOS 图形登录会话中测试前台和后台代理
+
+    FRP_TEST_LAUNCHD=1 go test -count=1 -v -run '^TestMacOSProxy$' ./cmd/frp-mp
+
+测试使用临时目录、两台本地中继和两个 TCP/UDP 回显服务。检查客户端重连、后台复用、状态查询、停止和端口冲突后的清理。未设置 FRP_TEST_LAUNCHD 时只执行前台用例。
+
+普通 frpc 入口保留在 cmd/frpc。多路协议在 pkg/multipath，Windows 与 macOS 端点及 Windows 托盘在 cmd/frp-mp。
 部署指南见 doc/multipath-setup.md。发布包随附第三方许可证和依赖清单。

@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,6 +25,9 @@ func execute(args []string) error {
 		return err
 	}
 	command := "open"
+	if runtime.GOOS == "darwin" {
+		command = "run"
+	}
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		command, args = args[0], args[1:]
 	}
@@ -47,7 +52,11 @@ func execute(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	signals := []os.Signal{os.Interrupt}
+	if runtime.GOOS == "darwin" {
+		signals = append(signals, syscall.SIGTERM)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 	switch command {
 	case "version":
@@ -96,7 +105,7 @@ func execute(args []string) error {
 		_, err = prepareConfig(ctx, filePath, cfg)
 		return err
 	case "run":
-		return runWorker(ctx, filePath)
+		return runWorker(ctx, filePath, workerOptions{reportStartup: runtime.GOOS == "darwin"})
 	case "service":
 		return runService(*name, filePath)
 	case "tray", "settings":
@@ -117,7 +126,7 @@ func execute(args []string) error {
 		}
 		return runPanel(filePath)
 	default:
-		return fmt.Errorf("commands: run, service, tray, settings, status, check, migrate, version")
+		return platformCommand(ctx, command, filePath)
 	}
 }
 func main() {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -54,11 +55,23 @@ func readStatus(ctx context.Context, config string, value any) error {
 type workerStatus struct {
 	generation *generation
 	err        error
+	background bool
+}
+
+func reportTarget(t targetConfig) {
+	if t.Role == "ingress" {
+		fmt.Printf("%s  TCP/UDP  %s\n", t.Name, t.Local)
+	} else {
+		fmt.Printf("%s  backend  %s\n", t.Name, t.Local)
+	}
 }
 
 func (s *workerStatus) write(w io.Writer) {
 	status := map[string]any{"at": time.Now().UTC(), "pid": os.Getpid(), "version": releaseVersion, "targets": []any{}}
 	if s != nil {
+		if s.background {
+			status["background"] = true
+		}
 		if s.err != nil {
 			status["error"] = s.err.Error()
 		}

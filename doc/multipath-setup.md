@@ -19,7 +19,7 @@ $p.ExitCode
 
 Linux 中继的启动示例为 `./frps -c frps.toml --multipath-config relay.json`，Windows 为 `.\frps.exe -c frps.toml --multipath-config relay.json`。可将发布包内的 `frps.example.toml` 复制为 `frps.toml`，普通控制端口默认仅监听中继本机。对外开放普通控制端口时，参照 [上游 frps 示例](../conf/frps_full_example.toml) 设置监听和认证。
 
-## 启动两端
+## 在 Windows 启动两端
 
 - 在目标电脑放置 `windows-frpc\frpc.exe` 和对应 `publisher-*` 目录的 `frpc.toml`，双击程序。
 - 在访问电脑放置 `windows-access\frpc-access.exe` 和 `access\frpc-access.toml`，双击程序。也可以从系统托盘里的「FRP 多中继连接」重新打开面板。
@@ -38,6 +38,43 @@ Start-Service FRPMultipath
 ```
 
 访问端使用 `frpc-access.exe` 和 `frpc-access.toml`。程序以高权限服务账户运行时，只有管理员应能修改程序和配置。需要随用户登录显示托盘时，可在该用户的 `shell:startup` 中放一个指向同一程序、参数为 `tray` 的快捷方式。
+
+## macOS 访问端
+
+按[构建说明](../BUILD-MULTIPATH.txt)生成 `frpc-access`。在程序旁创建 `frpc-access.toml`，也可以复制已有的访问端配置。沿用原来的中继地址、目标名和密钥。若引用了证书文件，保留它们相对配置文件的路径。
+
+例如，发布机将 `ssh` 指向本机的 SSH 服务，将 `echo` 指向同时支持 TCP 和 UDP 的回显服务。在 Mac 上为两个目标分配不同的空闲端口。将下例中的中继地址和密钥替换为部署时生成的值。
+
+```toml
+[[relays]]
+endpoint = "relay-1.example.net:6500"
+
+[[relays]]
+endpoint = "relay-2.example.net:6500"
+
+[[targets]]
+name = "ssh"
+localPort = 10022
+credential = "REPLACE_SSH_KEY"
+
+[[targets]]
+name = "echo"
+localPort = 17007
+credential = "REPLACE_ECHO_KEY"
+```
+
+在程序目录运行 `chmod 600 ./frpc-access.toml`，再执行 `./frpc-access check` 检查配置。退出码为 0 表示配置通过检查。端口是否可用在代理启动时确认。使用其他配置路径时，给每条命令加上相同的 `-c /path/to/access.toml`。
+
+| 操作 | 命令 | 行为 |
+|---|---|---|
+| 前台运行 | `./frpc-access run` | 显示监听地址，按 Control+C 停止。直接运行程序也会进入前台。 |
+| 后台运行 | `./frpc-access start` | 在当前 macOS 图形登录会话中使用用户级 `launchd`，重复执行会复用已有代理。 |
+| 查询状态 | `./frpc-access status` | 显示进程号、目标、监听地址和各中继分支的状态与流量。 |
+| 停止后台代理 | `./frpc-access stop` | 释放该配置的后台监听端口，不影响前台运行的代理。 |
+
+前台和后台都启动配置中的全部目标。同一配置目录只能运行一个代理，切换运行方式前请先停止原来的进程。后台代理在关闭终端后继续运行，注销后需要再次启动。
+
+上例启动成功后，可运行 `ssh -p 10022 user@127.0.0.1`，或用自己的 TCP/UDP 客户端连接 `127.0.0.1:17007`。代理只显示监听地址，由用户自行选择应用。监听就绪后，首次访问才会按需连接中继。客户端退出后，本机端口继续接受新连接。
 
 ## 简化 TOML
 
